@@ -1,0 +1,320 @@
+//! The checks of the rasterizer. One PASS or FAIL line each, with counts. Exits with 1 if any fails.
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+
+use badger_softrender::{Faces, Target, Vertex, triangle, triangle_simple};
+use softrender_scenes::{Draw, Random, boxes, hash, on_grid, soup, vertex};
+
+/// The picture of `golden`, of this version. A deliberate change of the picture changes it too.
+const GOLDEN: &str = "4561f6-4344e-d8ec2";
+
+struct Report {
+    failed: u32,
+}
+
+impl Report {
+    fn line(&mut self, good: bool, name: &str, counts: String) {
+        println!("{} {}: {}", if good { "PASS" } else { "FAIL" }, name, counts);
+        if !good {
+            self.failed += 1;
+        }
+    }
+}
+
+fn target(w: u32, h: u32) -> Target {
+    let mut t = Target::new(w, h).unwrap();
+    t.clear([10, 20, 30, 255]);
+    t
+}
+
+/// How many pixels differ in colour, and how many in depth.
+fn differences(a: &Target, b: &Target) -> (u64, u64) {
+    let (mut colour, mut depth) = (0, 0);
+    let (p, q) = (a.bytes(), b.bytes());
+    let (w, h) = (a.width(), a.height());
+    for y in 0..h {
+        for x in 0..w {
+            let i = (y * w + x) as usize * 4;
+            if p[i] != q[i] || p[i + 1] != q[i + 1] || p[i + 2] != q[i + 2] || p[i + 3] != q[i + 3] {
+                colour += 1;
+            }
+            if a.depth(x, y) != b.depth(x, y) {
+                depth += 1;
+            }
+        }
+    }
+    (colour, depth)
+}
+
+fn drawn(t: &Target) -> u64 {
+    let mut n = 0;
+    for y in 0..t.height() {
+        for x in 0..t.width() {
+            if t.depth(x, y) != Some(badger_softrender::FARTHEST) {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+/// Draws the same triangles both ways, clearing after each `batch`, and compares every pixel.
+fn compare(report: &mut Report, name: &str, draws: &[Draw], w: u32, h: u32, batch: usize, faces: Faces) {
+    let (mut fast, mut simple) = (target(w, h), target(w, h));
+    let (mut colour, mut depth, mut pixels, mut skipped, mut tested, mut blocks) = (0, 0, 0, 0, 0, 0);
+    let mut i = 0;
+    while i < draws.len() {
+        triangle(&mut fast, draws[i].v, draws[i].colour, faces);
+        triangle_simple(&mut simple, draws[i].v, draws[i].colour, faces);
+        i += 1;
+        if i % batch == 0 || i == draws.len() {
+            let (c, d) = differences(&fast, &simple);
+            colour += c;
+            depth += d;
+            pixels += drawn(&simple);
+            let counts = fast.counts();
+            skipped += counts.skipped;
+            tested += counts.pixels;
+            blocks += counts.blocks;
+            fast.clear([10, 20, 30, 255]);
+            simple.clear([10, 20, 30, 255]);
+        }
+    }
+    report.line(
+        colour == 0 && depth == 0 && pixels > 0,
+        name,
+        format!(
+            "{} triangles on {}x{}, {} pixels drawn, {} colours and {} depths differ ({} pixel tests, {} blocks, {} tiles skipped)",
+            draws.len(), w, h, pixels, colour, depth, tested, blocks, skipped
+        ),
+    );
+}
+
+type Grid = (i64, i64);
+
+fn side(p: Grid, q: Grid, x: i64, y: i64) -> i64 {
+    (q.0 - p.0) * (y - p.1) - (q.1 - p.1) * (x - p.0)
+}
+
+/// Whether (x, y) is inside a triangle, or on the side from `a` to `b` and between its ends.
+fn must_be_drawn(a: Grid, b: Grid, c: Grid, x: i64, y: i64) -> bool {
+    let turn = if side(a, b, c.0, c.1) > 0 { 1 } else { -1 };
+    let (e0, e1, e2) = (side(a, b, x, y) * turn, side(b, c, x, y) * turn, side(c, a, x, y) * turn);
+    e0 >= 0 && e1 > 0 && e2 > 0
+}
+
+/// Pairs of triangles on both sides of one edge, every corner on a pixel centre.
+fn shared_edges(report: &mut Report, name: &str, draw: fn(&mut Target, [Vertex; 3], [u8; 4], Faces)) {
+    let mut r = Random::new(11);
+    let (mut pairs, mut doubles, mut gaps, mut on_edge, mut pixels) = (0, 0, 0, 0, 0);
+    while pairs < 200 {
+        let mut p = [(0i64, 0i64); 4];
+        for i in 0..4 {
+            p[i] = (r.between(0, 63) * 16 + 8, r.between(0, 63) * 16 + 8);
+        }
+        let [a, b, c, d] = p;
+        // c and d have to lie on different sides of the edge from a to b.
+        if side(a, b, c.0, c.1) * side(a, b, d.0, d.1) >= 0 {
+            continue;
+        }
+        pairs += 1;
+        let at = |g: Grid| on_grid(g.0, g.1, 30000, 64, 64);
+        let (mut one, mut two) = (target(64, 64), target(64, 64));
+        draw(&mut one, [at(a), at(b), at(c)], [255; 4], Faces::Both);
+        draw(&mut two, [at(a), at(b), at(d)], [255; 4], Faces::Both);
+        for y in 0..64 {
+            for x in 0..64 {
+                let far = Some(badger_softrender::FARTHEST);
+                let times = (one.depth(x, y) != far) as u32 + (two.depth(x, y) != far) as u32;
+                let (gx, gy) = (x as i64 * 16 + 8, y as i64 * 16 + 8);
+                let must = must_be_drawn(a, b, c, gx, gy) || must_be_drawn(a, b, d, gx, gy);
+                if must && side(a, b, gx, gy) == 0 {
+                    on_edge += 1;
+                }
+                pixels += times as u64;
+                if times > 1 {
+                    doubles += 1;
+                }
+                if must && times == 0 {
+                    gaps += 1;
+                }
+            }
+        }
+    }
+    report.line(
+        doubles == 0 && gaps == 0 && on_edge > 0,
+        name,
+        format!("{} pairs, {} pixels, {} of them on the shared edge, {} doubles, {} gaps", pairs, pixels, on_edge, doubles, gaps),
+    );
+}
+
+/// Every kind of triangle that is hard to clip or hardly there.
+fn odd_ones() -> Vec<Draw> {
+    let mut r = Random::new(21);
+    let mut draws = Vec::new();
+    for i in 0..6000 {
+        let (w, h) = (157, 91);
+        let mut v = [vertex(0, 0, 0, 65536); 3];
+        match i % 8 {
+            // Any raw numbers at all.
+            0 => {
+                for j in 0..3 {
+                    v[j] = vertex(r.next() as i32 as i64, r.next() as i32 as i64, r.next() as i32 as i64, r.next() as i32 as i64);
+                }
+            }
+            // Around the camera: some corners are behind it.
+            1 => {
+                for j in 0..3 {
+                    let d = r.between(-100000, 200000);
+                    v[j] = vertex(r.between(-200000, 200000), r.between(-200000, 200000), d - 20000, d);
+                }
+            }
+            // Thin: two corners nearly in one place.
+            2 => {
+                let (x, y) = (r.between(0, 2500), r.between(0, 1450));
+                v = [on_grid(x, y, 100, w, h), on_grid(x + r.between(-2, 2), y + r.between(-2, 2), 100, w, h),
+                    on_grid(r.between(0, 2500), r.between(0, 1450), 60000, w, h)];
+            }
+            // No area: all on one line.
+            3 => {
+                let (x, y, dx, dy) = (r.between(0, 2500), r.between(0, 1450), r.between(-40, 40), r.between(-40, 40));
+                v = [on_grid(x, y, 0, w, h), on_grid(x + dx, y + dy, 100, w, h), on_grid(x + 3 * dx, y + 3 * dy, 9, w, h)];
+            }
+            // Off the screen, or mostly.
+            4 => {
+                let (x, y) = (r.between(-9000, 9000), r.between(-9000, 9000));
+                for j in 0..3 {
+                    v[j] = on_grid(x + r.spread(3000), y + r.spread(3000), r.between(0, 65536), w, h);
+                }
+            }
+            // Corners close to the planes of the guard band, so that rounding decides.
+            5 => {
+                for j in 0..3 {
+                    let d = 4096 + r.between(-9000, 60000);
+                    let x = if r.next() % 2 == 0 { 3 * d } else { -3 * d };
+                    let y = if r.next() % 2 == 0 { 3 * d } else { r.between(-60000, 60000) };
+                    v[j] = vertex(x + r.between(-4, 4), y + r.between(-4, 4), d + r.between(-3, 3), d);
+                }
+            }
+            // Beyond the far plane, or across it.
+            6 => {
+                for j in 0..3 {
+                    let d = r.between(5000, 200000);
+                    v[j] = vertex(r.between(-d, d), r.between(-d, d), d + r.between(-90000, 40000), d);
+                }
+            }
+            // Huge: corners far outside.
+            _ => {
+                for j in 0..3 {
+                    v[j] = vertex(r.between(-900000, 900000), r.between(-900000, 900000), r.between(0, 60000), 65536);
+                }
+            }
+        }
+        draws.push(Draw { v, colour: r.colour() });
+    }
+    draws
+}
+
+/// Triangles that cut to more than 9 corners if each crossing of a plane is cut on its own.
+fn many_corners() -> Vec<Draw> {
+    let v = |x, y, z, w| vertex(x, y, z, w);
+    let one = [v(48828, 48828, 16277, 16276), v(-15619, -15617, -29502, -5207), v(-19631, 48659, 7080, 16221)];
+    let two = [v(-66592, 66591, 22196, 22197), v(50252, -50253, 8591, 16751), v(40407, -20699, -5388, -6901)];
+    let mut draws = Vec::new();
+    for t in [one, two] {
+        draws.push(Draw { v: t, colour: [200, 100, 50, 255] });
+        draws.push(Draw { v: [t[1], t[2], t[0]], colour: [100, 200, 50, 255] });
+        draws.push(Draw { v: [t[2], t[1], t[0]], colour: [50, 100, 200, 255] });
+    }
+    draws
+}
+
+/// The same triangles in 20 orders. Each has a depth of its own, so the order can't show.
+fn shuffled(report: &mut Report) {
+    let (w, h) = (320, 180);
+    let mut draws = soup(400, 600, 31, w, h);
+    for (i, d) in draws.iter_mut().enumerate() {
+        for j in 0..3 {
+            d.v[j].z = badger_math::Fx::from_raw(100 + 150 * i as i32);
+        }
+    }
+    let mut r = Random::new(32);
+    let mut first = String::new();
+    let mut different = 0;
+    for turn in 0..20 {
+        let mut t = target(w, h);
+        for d in &draws {
+            triangle(&mut t, d.v, d.colour, Faces::Both);
+        }
+        let now = hash(t.bytes());
+        if turn == 0 {
+            first = now;
+        } else if now != first {
+            different += 1;
+        }
+        for i in 1..draws.len() {
+            let j = r.between(0, i as i64) as usize;
+            draws.swap(i, j);
+        }
+    }
+    report.line(different == 0, "shuffled triangles", format!("{} triangles in 20 orders, {} pictures differ from the first", draws.len(), different));
+}
+
+fn turned_away(report: &mut Report) {
+    // Counter-clockwise as seen, with y up, is the front.
+    let front = [on_grid(100, 900, 10, 64, 64), on_grid(900, 900, 10, 64, 64), on_grid(500, 100, 10, 64, 64)];
+    let back = [front[0], front[2], front[1]];
+    let mut counts = [0u64; 4];
+    for (i, (v, faces)) in [(front, Faces::Front), (back, Faces::Front), (front, Faces::Both), (back, Faces::Both)].into_iter().enumerate() {
+        let mut t = target(64, 64);
+        triangle(&mut t, v, [1, 2, 3, 4], faces);
+        counts[i] = drawn(&t);
+    }
+    report.line(
+        counts[0] > 0 && counts[1] == 0 && counts[2] == counts[0] && counts[3] == counts[0],
+        "back faces",
+        format!("front {} and back {} pixels when only fronts are drawn, {} and {} when both are", counts[0], counts[1], counts[2], counts[3]),
+    );
+}
+
+fn sizes(report: &mut Report) {
+    let good = Target::new(0, 5).is_none() && Target::new(5, 0).is_none() && Target::new(4097, 1).is_none()
+        && Target::new(1, 4097).is_none();
+    let mut t = target(4096, 3);
+    let whole = [vertex(-200000, -200000, 7, 65536), vertex(200000, -200000, 7, 65536), vertex(0, 400000, 7, 65536)];
+    triangle(&mut t, whole, [1, 2, 3, 4], Faces::Front);
+    let n = drawn(&t);
+    report.line(good && n == 4096 * 3 && t.bytes().len() == 4096 * 3 * 4, "sizes", format!("0 and 4097 refused; 4096x3 has {} bytes, {} pixels drawn", t.bytes().len(), n));
+}
+
+fn golden(report: &mut Report) {
+    let mut t = target(320, 180);
+    for d in boxes(40, 5, 320, 180) {
+        triangle(&mut t, d.v, d.colour, Faces::Front);
+    }
+    let now = hash(t.bytes());
+    report.line(now == GOLDEN, "golden picture", format!("40 boxes on 320x180, hash {}, expected {}", now, GOLDEN));
+}
+
+fn main() {
+    let mut report = Report { failed: 0 };
+    let r = &mut report;
+    shared_edges(r, "shared edges, tiles", triangle);
+    shared_edges(r, "shared edges, simple rule", triangle_simple);
+    compare(r, "tiny triangles", &soup(20000, 24, 1, 157, 91), 157, 91, 400, Faces::Both);
+    compare(r, "small triangles", &soup(6000, 80, 2, 157, 91), 157, 91, 100, Faces::Both);
+    compare(r, "medium triangles", &soup(1000, 400, 3, 320, 180), 320, 180, 20, Faces::Both);
+    compare(r, "huge triangles", &soup(400, 4000, 4, 320, 180), 320, 180, 8, Faces::Front);
+    compare(r, "odd triangles", &odd_ones(), 157, 91, 8, Faces::Both);
+    compare(r, "nine corners at most", &many_corners(), 157, 91, 1, Faces::Both);
+    compare(r, "300 boxes", &boxes(300, 6, 640, 360), 640, 360, 100000, Faces::Front);
+    shuffled(r);
+    turned_away(r);
+    sizes(r);
+    golden(r);
+    let failed = report.failed;
+    println!("{}", if failed == 0 { "ALL PASS" } else { "SOME FAILED" });
+    if failed > 0 {
+        std::process::exit(1);
+    }
+}

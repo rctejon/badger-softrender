@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "softrender_scenes",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//badger_math:badger_math",
+        "//badger_softrender:badger_softrender",
+        "//library/std",
+    ],
+)
