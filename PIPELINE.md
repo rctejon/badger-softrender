@@ -16,10 +16,18 @@ Numbers of type `Fx` are written as raw integers, in steps of 1/65536. The simpl
 | 3, 4 | guard, right and left | `3w - x`, `3w + x` |
 | 5, 6 | guard, top and bottom | `3w - y`, `3w + y` |
 
-Walk the edges `(P[i], P[i+1])`, the last one back to `P[0]` (Sutherland-Hodgman): if `P[i]` is inside, output it; then, if exactly one end is inside, output the cut.
-The cut always starts from the inside end `a` (distance `da`) toward the outside end `b` (distance `db < 0`):
+Cut the polygon `P[0] .. P[n-1]` (cyclic: after the last comes the first) by one plane like this:
+
+1. No point outside (`d < 0`): keep the polygon as it is. All points outside: nothing is left.
+2. Otherwise take the point with the smallest `d`, the lowest index on a tie, and the whole unbroken run of outside points around it, from `P[s]` to `P[e]` cyclically.
+3. The new polygon is: the cut from `P[e+1]` toward `P[e]`, then `P[e+1], P[e+2], ..., P[s-1]` in cyclic order, then the cut from `P[s-1]` toward `P[s]`.
+
+So a plane removes at least one point and adds two, and six planes give at most 9 points. A convex polygon has only one outside run. Rounding in earlier cuts can
+leave a second one, whose points are past the plane by rounding only; they are kept, and the limits in step 3 take care of them. (Cutting at every crossing instead
+could give more than 9 points.)
+
+A cut always goes from the inside end `a` (distance `da >= 0`) toward the outside end `b` (distance `db < 0`):
 each of x, y, z, w is `a + floor((b - a) * da / (da - db))`. On plane 1, w is then set to `NEAR` exactly.
-Fewer than 3 points left: nothing is drawn. Never more than 9 points.
 
 **3. To the screen**, in 1/16 pixel, y down:
 `X = 8W + floor(x * 8W / w)`, `Y = 8H - floor(y * 8H / w)`, both limited to -65,536 .. 131,072 (rounding in a cut can pass a guard plane by a step).
