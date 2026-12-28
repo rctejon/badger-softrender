@@ -1,0 +1,211 @@
+//! Step 2: cuts a triangle by the six planes of what the camera sees.
+
+use badger_math::Fx;
+
+/// The near plane, 1/16 of a unit in front of the camera. It keeps every division by `w` away from zero.
+pub const NEAR: i32 = 4096;
+
+/// A corner in clip space.
+#[derive(Clone, Copy)]
+pub struct Vertex {
+    pub x: Fx,
+    pub y: Fx,
+    pub z: Fx,
+    pub w: Fx,
+}
+
+/// A point that the near plane kept, in raw steps.
+#[derive(Clone, Copy)]
+pub(crate) struct Ahead {
+    pub(crate) x: i32,
+    pub(crate) y: i32,
+    pub(crate) z: i32,
+    pub(crate) w: i32,
+    ghost ahead: { types.clip-NEAR ≤ℤ w },
+}
+
+/// The first `count` points are its corners, in order.
+#[derive(Clone, Copy)]
+pub(crate) struct Polygon {
+    pub(crate) points: [Ahead; 9],
+    pub(crate) count: usize,
+    ghost few: { count ≤ 9 },
+}
+
+/// The step from `a` (inside, `da` from the plane) toward `b` (outside, `db`) that ends on the plane.
+/// Rounded down, and never past either end.
+fn between(a: i32, b: i32, da: i64, db: i64) -> i32
+    requires inside { (pos 0 ≤ℤ da) × (da ≤ℤ specs.far_away) }
+    requires outside { (db <ℤ pos 0) × (pos 0 -ℤ specs.far_away ≤ℤ db) }
+    ensures exact { result ≡ specs.cut a b da db }
+    ensures inner { specs.Between a b result }
+{
+    let part = (b as i128 - a as i128) * da as i128;
+    prove! { specs.Between (pos 0) ((b -ℤ a) *ℤ (da -ℤ db)) part };
+    let step = part.div_euclid(da as i128 - db as i128);
+    prove! { specs.Between (pos 0) (b -ℤ a) step };
+    (a as i128 + step) as i32
+}
+
+/// The cut on the near plane. Its `w` is exactly `NEAR`.
+fn near_cut(a: &Vertex, b: &Vertex, da: i64, db: i64) -> Ahead
+    requires inside { (pos 0 ≤ℤ da) × (da ≤ℤ specs.far_away) }
+    requires outside { (db <ℤ pos 0) × (pos 0 -ℤ specs.far_away ≤ℤ db) }
+{
+    Ahead {
+        x: between(a.x.raw(), b.x.raw(), da, db),
+        y: between(a.y.raw(), b.y.raw(), da, db),
+        z: between(a.z.raw(), b.z.raw(), da, db),
+        w: NEAR,
+    }
+}
+
+/// Any other cut. `w` ends between two that are at least `NEAR`, so it is too.
+fn later_cut(a: &Ahead, b: &Ahead, da: i64, db: i64) -> Ahead
+    requires inside { (pos 0 ≤ℤ da) × (da ≤ℤ specs.far_away) }
+    requires outside { (db <ℤ pos 0) × (pos 0 -ℤ specs.far_away ≤ℤ db) }
+{
+    Ahead {
+        x: between(a.x, b.x, da, db),
+        y: between(a.y, b.y, da, db),
+        z: between(a.z, b.z, da, db),
+        w: between(a.w, b.w, da, db),
+    }
+}
+
+fn keep(v: &Vertex) -> Ahead
+    requires { types.clip-NEAR ≤ℤ v.now.w }
+{
+    Ahead { x: v.x.raw(), y: v.y.raw(), z: v.z.raw(), w: v.w.raw() }
+}
+
+/// Plane 1. With three corners there is only one run of outside points, so each case is written out.
+/// The points come in the order of PIPELINE.md: the lowest corner's run is replaced by two cuts.
+fn near(v: &[Vertex; 3]) -> Polygon
+    ensures { result.count ≤ 4 }
+{
+    let [v0, v1, v2] = *v;
+    let d0 = v0.w.raw() as i64 - NEAR as i64;
+    let d1 = v1.w.raw() as i64 - NEAR as i64;
+    let d2 = v2.w.raw() as i64 - NEAR as i64;
+    // The lowest corner, and then the other two in cyclic order.
+    let (low, a, b, dl, da, db) = if d0 <= d1 && d0 <= d2 {
+        (v0, v1, v2, d0, d1, d2)
+    } else if d1 <= d2 {
+        (v1, v2, v0, d1, d2, d0)
+    } else {
+        (v2, v0, v1, d2, d0, d1)
+    };
+    if dl >= 0 {
+        let first = keep(&v0);
+        let mut points = [first; 9];
+        points[1] = keep(&v1);
+        points[2] = keep(&v2);
+        return Polygon { points, count: 3 };
+    }
+    if da >= 0 && db >= 0 {
+        let mut points = [near_cut(&a, &low, da, dl); 9];
+        points[1] = keep(&a);
+        points[2] = keep(&b);
+        points[3] = near_cut(&b, &low, db, dl);
+        Polygon { points, count: 4 }
+    } else if da >= 0 {
+        let mut points = [near_cut(&a, &low, da, dl); 9];
+        points[1] = keep(&a);
+        points[2] = near_cut(&a, &b, da, db);
+        Polygon { points, count: 3 }
+    } else if db >= 0 {
+        let mut points = [near_cut(&b, &a, db, da); 9];
+        points[1] = keep(&b);
+        points[2] = near_cut(&b, &low, db, dl);
+        Polygon { points, count: 3 }
+    } else {
+        Polygon { points: [Ahead { x: 0, y: 0, z: 0, w: NEAR }; 9], count: 0 }
+    }
+}
+
+/// How far inside a point is: planes 2 to 6 of PIPELINE.md. Negative is outside.
+fn distance(plane: u8, p: &Ahead) -> i64
+    ensures { specs.Within specs.far_away result }
+{
+    let w = p.w as i64;
+    match plane {
+        2 => w - p.z as i64,
+        3 => 3 * w - p.x as i64,
+        4 => 3 * w + p.x as i64,
+        5 => 3 * w - p.y as i64,
+        _ => 3 * w + p.y as i64,
+    }
+}
+
+/// Cuts by one of the planes 2 to 6: replaces the farthest-out run of outside points by two cuts.
+fn cut(polygon: Polygon, plane: u8) -> Polygon
+    requires { polygon.count ≤ 8 }
+    ensures { result.count ≤ polygon.count + 1 }
+{
+    let Polygon { points, count } = polygon;
+    if count == 0 {
+        return polygon;
+    }
+    // The farthest-out point, the first of them on a tie.
+    let mut lowest = 0;
+    let mut least = distance(plane, &points[0]);
+    'search: for i in 1..count {
+        let d = distance(plane, &points[i]);
+        if d < least {
+            lowest = i;
+            least = d;
+        }
+    }
+    if least >= 0 {
+        return polygon;
+    }
+    // Walk once around from there. What comes before the first inside point, or after the last one, is the run.
+    let mut out = points;
+    let mut len = 0; // points written so far, the first cut included
+    let mut end = 0; // how many there were just after the last inside point
+    let mut before = points[lowest];
+    let mut before_d = least;
+    let mut leave = before;
+    'walk: for j in 1..count {
+        let p = points[(lowest + j) % count];
+        let d = distance(plane, &p);
+        if d >= 0 {
+            if len == 0 {
+                out[0] = later_cut(&p, &before, d, before_d);
+                len = 1;
+            }
+            out[len] = p;
+            len += 1;
+            end = len;
+        } else {
+            if before_d >= 0 {
+                leave = later_cut(&before, &p, before_d, d);
+            }
+            if len > 0 {
+                out[len] = p;
+                len += 1;
+            }
+        }
+        before = p;
+        before_d = d;
+    }
+    if end == 0 {
+        return Polygon { points, count: 0 };
+    }
+    if before_d >= 0 {
+        leave = later_cut(&before, &points[lowest], before_d, least);
+    }
+    out[end] = leave;
+    Polygon { points: out, count: end + 1 }
+}
+
+/// Steps 1 and 2: what the camera sees of a triangle. At most 9 corners, all at least `NEAR` ahead.
+pub(crate) fn clip(v: &[Vertex; 3]) -> Polygon {
+    let p1 = near(v);
+    let p2 = cut(p1, 2);
+    let p3 = cut(p2, 3);
+    let p4 = cut(p3, 4);
+    let p5 = cut(p4, 5);
+    cut(p5, 6)
+}

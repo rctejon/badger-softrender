@@ -1,0 +1,124 @@
+//! Triangles for the tests and the timings. The same numbers on every run.
+#![dialect(Rust)]
+#![targets("x86_64-linux")]
+
+use badger_math::Fx;
+use badger_softrender::Vertex;
+
+/// One triangle to draw.
+#[derive(Clone, Copy)]
+pub struct Draw {
+    pub v: [Vertex; 3],
+    pub colour: [u8; 4],
+}
+
+/// SplitMix64.
+#[derive(Drop)]
+pub struct Random {
+    state: u64,
+}
+
+impl Random {
+    pub fn new(seed: u64) -> Random {
+        Random { state: seed }
+    }
+
+    pub fn next(&mut self) -> u64 {
+        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    /// From `low` to `high`, both included.
+    pub fn between(&mut self, low: i64, high: i64) -> i64 {
+        low + (self.next() % (high - low + 1) as u64) as i64
+    }
+
+    /// About a bell curve: the sum of 8 even draws, with this spread.
+    pub fn spread(&mut self, size: i64) -> i64 {
+        let mut sum = 0;
+        for _ in 0..8 {
+            sum += self.between(-1000, 1000);
+        }
+        sum * size / 1633
+    }
+
+    pub fn colour(&mut self) -> [u8; 4] {
+        let c = self.next();
+        [c as u8, (c >> 8) as u8, (c >> 16) as u8, 255]
+    }
+}
+
+pub fn fits(value: i64) -> Fx {
+    Fx::from_raw(value.clamp(i32::MIN as i64, i32::MAX as i64) as i32)
+}
+
+pub fn vertex(x: i64, y: i64, z: i64, w: i64) -> Vertex {
+    Vertex { x: fits(x), y: fits(y), z: fits(z), w: fits(w) }
+}
+
+/// The corner that lands on (x, y) of the 1/16-pixel grid of a `w` x `h` picture, or within a step of it.
+/// `z` is from 0 (near) to 65536 (far).
+pub fn on_grid(x: i64, y: i64, z: i64, w: u32, h: u32) -> Vertex {
+    let (half_w, half_h) = (8 * w as i64, 8 * h as i64);
+    vertex((x - half_w) * 65536 / half_w, (half_h - y) * 65536 / half_h, z, 65536)
+}
+
+/// `count` triangles with corners about `size`/16 pixels around a random pixel of the picture.
+pub fn soup(count: usize, size: i64, seed: u64, w: u32, h: u32) -> Vec<Draw> {
+    let mut r = Random::new(seed);
+    let mut draws = Vec::new();
+    for _ in 0..count {
+        let (x, y) = (r.between(0, 16 * w as i64), r.between(0, 16 * h as i64));
+        let mut v = [vertex(0, 0, 0, 65536); 3];
+        for i in 0..3 {
+            v[i] = on_grid(x + r.spread(size), y + r.spread(size), r.between(0, 65536), w, h);
+        }
+        draws.push(Draw { v, colour: r.colour() });
+    }
+    draws
+}
+
+/// Boxes with random edges, in front of a camera that looks into the picture. Each has 12 triangles.
+pub fn boxes(count: usize, seed: u64, w: u32, h: u32) -> Vec<Draw> {
+    let mut r = Random::new(seed);
+    let mut draws = Vec::new();
+    for _ in 0..count {
+        let far = r.between(4 * 65536, 20 * 65536);
+        let centre = [r.between(-far, far), r.between(-far, far) * h as i64 / w as i64, far];
+        let mut sides = [[0i64; 3]; 3];
+        for i in 0..3 {
+            for j in 0..3 {
+                sides[i][j] = r.between(-50000, 50000);
+            }
+        }
+        let mut corner = [vertex(0, 0, 0, 65536); 8];
+        for i in 0..8 {
+            let mut p = centre;
+            for j in 0..3 {
+                for k in 0..3 {
+                    p[k] += if i >> j & 1 == 1 { sides[j][k] } else { -sides[j][k] };
+                }
+            }
+            corner[i] = vertex(p[0], p[1] * w as i64 / h as i64, p[2] - 32768, p[2]);
+        }
+        let faces = [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]];
+        for f in faces {
+            let colour = r.colour();
+            draws.push(Draw { v: [corner[f[0]], corner[f[1]], corner[f[2]]], colour });
+            draws.push(Draw { v: [corner[f[0]], corner[f[2]], corner[f[3]]], colour });
+        }
+    }
+    draws
+}
+
+/// A 64-bit FNV-1a hash, in hexadecimal, split so that no run of digits is long.
+pub fn hash(bytes: &[u8]) -> String {
+    let mut h = 0xCBF2_9CE4_8422_2325u64;
+    for &b in bytes {
+        h = (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01B3);
+    }
+    format!("{:06x}-{:05x}-{:05x}", h >> 40, h >> 20 & 0xF_FFFF, h & 0xF_FFFF)
+}

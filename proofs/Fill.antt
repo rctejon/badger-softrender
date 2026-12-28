@@ -1,0 +1,73 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Fill ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌+◌, ◌*◌, ◌<◌
+from Rattle.badger_softrender.crate.needs use
+    tiles-impl-Plane-fall-returns-clause-lowest-goal, tiles-row_all-prove-2-goal, tiles-row_some-prove-2-goal,
+    tiles-row_some-prove-goal, tiles-tile-paint-requires-clause-in_front-goal, tiles-weighed-returns-clause-step-goal
+from Rattle.badger_softrender.crate.proofs.Planes use covered_sum, fall_both, next_fits, not_below, weighed_steps
+from Rattle.badger_softrender.specs use IsDepth, Within, magnitude, step_most
+from Rattle.core.specs.Lemmas.Auto use auto
+from RattleGenerated.Prelude use pos, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌, ◌≤ℤ◌
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub tiles-weighed-returns-clause-step {𝓁} : tiles-weighed-returns-clause-step-goal {𝓁}
+tiles-weighed-returns-clause-step known ha hb hc =
+    subst (Within step_most)
+      (sym (λ i. known.weigh.ensures.exact i +ℤ known.weigh-2.ensures.exact i +ℤ known.weigh-3.ensures.exact i))
+      (weighed_steps _ _ _ _ _ _ ha hb hc
+        known.ranges.t-p0-invariant.deep known.ranges.t-p1-invariant.deep known.ranges.t-p2-invariant.deep)
+
+pub tiles-impl-Plane-fall-returns-clause-lowest {𝓁} : tiles-impl-Plane-fall-returns-clause-lowest-goal {𝓁}
+tiles-impl-Plane-fall-returns-clause-lowest known i j hi hj =
+    let size = known.args.size in
+    let (pr, nr, pd, nd, is) = known.prove in
+    let r = known.args.self.now.right in
+    let d = known.args.self.now.down in
+    subst (λ m. (known.if-right-lt0.value +ℤ known.if-down-lt0.value) *ℤ m ≤ℤ r *ℤ pos i +ℤ d *ℤ pos j) is
+      (fall_both r d _ _ i j (magnitude (size -ℤ pos 1)) pr nr pd nd (grind (auto, hi, is)) (grind (auto, hj, is)))
+
+pub tiles-row_some-prove {𝓁} : tiles-row_some-prove-goal {𝓁}
+tiles-row_some-prove known =
+    let s = known.args.s.now in
+    let (h0, h1, h2, is) = known.loop-i.invariant in
+    let (hr, hd, hs) = known.ranges.s-invariant.is_sum in
+    let (l0, l1, l2) = known.ranges.s-invariant.leasts in
+    let (z0, z1, z2) = known.ranges.s-invariant.corners in
+    covered_sum _ _ _ _ _ _ _ _ _ s.z0 s.z1 s.z2 _ _ _ _ _ _ _ _ _ hr hd hs h0 h1 h2 is
+      (over _ _ l0.0 known.if-e0-least0.is) (over _ _ l1.0 known.if-e1-least1.is) (over _ _ l2.0 known.if-e2-least2.is)
+      z0 z1 z2
+  where
+    over : (a b : ℤ) → pos 0 ≤ℤ a → a ≤ℤ b → pos 0 ≤ℤ b
+    over a b p q = grind (auto, p, q)
+
+pub tiles-row_some-prove-2 {𝓁} : tiles-row_some-prove-2-goal {𝓁}
+tiles-row_some-prove-2 known =
+    let (h0, h1, h2, is) = known.loop-i.invariant in
+    let x = known.args.x + known.loop-i.i in
+    let y = known.args.y in
+    let in_x : x < 4096 = grind (auto, known.requires, known.loop-i-test.is, known.len.ensures.value) in
+    let in_y = known.requires.inside.1 in
+    ( next_fits _ _ _ _ x y h0 known.ranges.s-e0-invariant.small in_x in_y
+    , next_fits _ _ _ _ x y h1 known.ranges.s-e1-invariant.small in_x in_y
+    , next_fits _ _ _ _ x y h2 known.ranges.s-e2-invariant.small in_x in_y
+    , next_fits _ _ _ _ x y is known.ranges.s-depth-invariant.small in_x in_y)
+
+pub tiles-row_all-prove-2 {𝓁} : tiles-row_all-prove-2-goal {𝓁}
+tiles-row_all-prove-2 known =
+    let in_x : known.args.x + known.loop-i.i < 4096 =
+        grind (auto, known.requires.inside, known.loop-i-test.is, known.len.ensures.value) in
+    next_fits _ _ _ _ (known.args.x + known.loop-i.i) known.args.y known.loop-i.invariant
+      known.ranges.s-depth-invariant.small in_x known.requires.inside.1
+
+pub tiles-tile-paint-requires-clause-in_front {𝓁} : tiles-tile-paint-requires-clause-in_front-goal {𝓁}
+tiles-tile-paint-requires-clause-in_front known all x y hx0 hx1 hy0 hy1 =
+    let above = known.prove-2 all in
+    let at = known.nearest.is ∙ ap (λ a. a +ℤ known.fall.result) known.at.ensures.exact in
+    let (left, _, _) = known.max.ensures.value in
+    let (right, _, _) = known.min.ensures.value in
+    let (top, _, _) = known.max-2.ensures.value in
+    let (bottom, _, _) = known.min-2.ensures.value in
+    not_below _ _ _ known.fall.result (known.args.tx * 8) (known.args.ty * 8) x y known.fall.ensures.lowest
+      (subst (λ (a : ℤ). pos 0 ≤ℤ a) at above)
+      (omega only (left, hx0)) (omega only (right, hx1)) (omega only (top, hy0)) (omega only (bottom, hy1))

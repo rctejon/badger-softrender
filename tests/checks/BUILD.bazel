@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "softrender_checks",
+    o3 = True,
+    deps = [
+        "//badger_math:badger_math",
+        "//badger_softrender:badger_softrender",
+        "//softrender_scenes:softrender_scenes",
+        "//library/std",
+    ],
+)

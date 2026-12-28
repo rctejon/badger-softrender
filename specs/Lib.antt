@@ -1,0 +1,94 @@
+from RattleGenerated.Prelude use pos, ℤ, ◌-ℤ◌, ◌*ℤ◌, ◌+ℤ◌, ◌≤ℤ◌, ◌<ℤ◌, ℕ
+from Prim.Native.Nat use ◌+◌, ◌/◌, ◌≤◌
+from RattleIntegers.Integer use neg_ℤ
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+pub from native.List use replicate
+pub from RattleIntegers.Integer use floor_div, magnitude
+
+-- Sizes ----------------------------------------------------------------------
+
+-- A side of the picture, in pixels.
+abbrev pub IsSide : ℕ → Type 0
+IsSide n = (1 ≤ n) × (n ≤ 4096)
+
+-- How many 8 x 8 tiles cover n pixels.
+abbrev pub tiles : ℕ → ℕ
+tiles n = (n + 7) / 8
+
+abbrev pub SameSize : (w h w' h' : ℕ) → Type 0
+SameSize w h w' h' = (w' ≡ w) × (h' ≡ h)
+
+-- Bounds ---------------------------------------------------------------------
+
+-- At most `limit` from zero.
+abbrev pub Within : ℤ → ℤ → Type 0
+Within limit a = (neg_ℤ limit ≤ℤ a) × (a ≤ℤ limit)
+
+-- Between a and b, whichever is less.
+abbrev pub Between : ℤ → ℤ → ℤ → Type 0
+Between a b it = ((a ≤ℤ it) × (it ≤ℤ b)) ⊎ ((b ≤ℤ it) × (it ≤ℤ a))
+
+-- No point is farther than this from a plane: 2^34.
+abbrev pub far_away : ℤ
+far_away = pos 131072 *ℤ pos 131072
+
+-- A raw coordinate times 2^24 at most: 2^55.
+abbrev pub projected : ℤ
+projected = pos 65536 *ℤ pos 32768 *ℤ (pos 4096 *ℤ pos 4096)
+
+-- Where a corner can be on the screen's grid, in 1/16 pixel.
+abbrev pub OnGrid : ℤ → Type 0
+OnGrid a = (neg_ℤ (pos 65536) ≤ℤ a) × (a ≤ℤ pos 131072)
+
+-- Clipping -------------------------------------------------------------------
+
+-- From the inside end a toward the outside end b, rounded down: a + floor((b - a) * da / (da - db)).
+abbrev pub cut : (a b da db : ℤ) → ℤ
+cut a b da db = a +ℤ floor_div ((b -ℤ a) *ℤ da) (magnitude (da -ℤ db))
+
+-- Filling --------------------------------------------------------------------
+
+-- The side from p to q, at the grid point (x, y). It is above 0 on the inside.
+abbrev pub edge : (xp yp xq yq x y : ℤ) → ℤ
+edge xp yp xq yq x y = (xq -ℤ xp) *ℤ (y -ℤ yp) -ℤ (yq -ℤ yp) *ℤ (x -ℤ xp)
+
+-- Two corners are at most 65536 + 131072 = 196608 apart, so no side is farther from 0 than this.
+abbrev pub edge_most : ℤ
+edge_most = pos 2 *ℤ (pos 196608 *ℤ pos 196608)
+
+-- A corner's depth is less than 2^24.
+abbrev pub IsDepth : ℤ → Type 0
+IsDepth z = (pos 0 ≤ℤ z) × (z <ℤ pos 4096 *ℤ pos 4096)
+
+abbrev pub weigh_most : ℤ
+weigh_most = edge_most *ℤ (pos 4096 *ℤ pos 4096)
+
+-- A value that changes by `right` for each pixel to the right and by `down` for each pixel down.
+abbrev pub plane : (right down start x y : ℤ) → ℤ
+plane right down start x y = right *ℤ x +ℤ down *ℤ y +ℤ start
+
+-- Three values, each times a corner's depth.
+abbrev pub weighed : (a b c z0 z1 z2 : ℤ) → ℤ
+weighed a b c z0 z1 z2 = a *ℤ z0 +ℤ b *ℤ z1 +ℤ c *ℤ z2
+
+-- The most that one pixel's step changes a plane by, 3 * (16 * 196608) * 2^24, and the most that it starts with.
+abbrev pub step_most : ℤ
+step_most = pos 3 *ℤ (pos 16 *ℤ pos 196608) *ℤ (pos 4096 *ℤ pos 4096)
+
+abbrev pub start_most : ℤ
+start_most = pos 3 *ℤ weigh_most
+
+-- 2^63 - 1 is more than this, so a plane fits an i64 at every pixel and one step past.
+abbrev pub plane_most : ℤ
+plane_most = start_most +ℤ pos 8192 *ℤ step_most
+
+-- What an edge's value has to reach: 0 on a top or left edge, else 1.
+abbrev pub IsLeast : ℤ → Type 0
+IsLeast a = (pos 0 ≤ℤ a) × (a ≤ℤ pos 1)
+
+-- One step to the right of a value gives the plane's next one, which fits.
+abbrev pub IsNext : (value right down start : ℤ) → (x y : ℕ) → Type 0
+IsNext value right down start x y =
+    (value +ℤ right ≡ plane right down start (pos (x + 1)) (pos y)) × Within plane_most (value +ℤ right)
