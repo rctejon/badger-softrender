@@ -28,9 +28,10 @@ could give more than 9 points.)
 
 A cut always goes from the inside end `a` (distance `da >= 0`) toward the outside end `b` (distance `db < 0`):
 each of x, y, z, w is `a + floor((b - a) * da / (da - db))`. On plane 1, w is then set to `NEAR` exactly.
+With one inside point, it appears once and both cuts start from it. The products need more than 64 bits for extreme vertices: every number here is exact, whatever its width.
 
 **3. To the screen**, in 1/16 pixel, y down:
-`X = 8W + floor(x * 8W / w)`, `Y = 8H - floor(y * 8H / w)`, both limited to -65,536 .. 131,072 (rounding in a cut can pass a guard plane by a step).
+`X = 8W + floor(x * 8W / w)`, `Y = 8H - floor(y * 8H / w)`, both limited to -65,536 .. 131,072 (rounding in cuts can pass a guard plane by a few steps).
 `Z = floor(z * 16,777,215 / w)`, limited to 0 .. 16,777,215.
 
 **4. Triangles.** The polygon becomes a fan: `(P[0], P[i], P[i+1])` for i = 1, 2, ... For each one,
