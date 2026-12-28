@@ -1,0 +1,14 @@
+//! The software rasterizer of Badger Engine: triangles in, RGBA bytes out, the same on every machine.
+//!
+//! `PIPELINE.md` says exactly which pixel gets which colour. The modules follow its steps: `clip`, `screen`,
+//! then `simple` (the definition, one test per pixel) or `tiles` (the fast way to the same picture).
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod clip;
+mod screen;
+mod target;
+
+pub use clip::{NEAR, Vertex};
+pub use target::Target;

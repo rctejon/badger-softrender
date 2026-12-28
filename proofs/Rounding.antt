@@ -1,0 +1,45 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Rounding ⦃this_target : ThisTarget⦄ where
+
+-- Division that rounds down stays on the same side of a whole number.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.badger_softrender.specs use Between
+from Rattle.core.specs.Numbers.Int use div_euclid
+from RattleIntegers.Integer use floor_div, negsuc, pos, ℤ, ◌*ℤ◌, ◌<ℤ◌, ◌≤ℤ◌
+from RattleIntegers.Proofs.Integer use integers
+from native.Nat use div-add-mod', div-mul-le_self, lt-div-mul-add, mod-lt
+from std.Logic use inl, inr, ◌⊎◌
+
+-- If p is at most q * d, then floor (p / d) is at most q.
+pub floor_most : (p q : ℤ) (d : ℕ) → 0 < d → p ≤ℤ q *ℤ pos d → floor_div p d ≤ℤ q
+floor_most (pos m) (pos n) d some h = grind (integers, div-mul-le_self m d)
+floor_most (pos m) (negsuc n) d some h = grind (integers, div-mul-le_self m d)
+floor_most (negsuc m) (pos n) d some h = grind (integers)
+floor_most (negsuc m) (negsuc n) d some h = grind (integers, lt-div-mul-add {a = m} some)
+
+-- If p is at least q * d, then floor (p / d) is at least q.
+pub floor_least : (p q : ℤ) (d : ℕ) → 0 < d → q *ℤ pos d ≤ℤ p → q ≤ℤ floor_div p d
+floor_least (pos m) (pos n) d some h = grind (integers, lt-div-mul-add {a = m} some)
+floor_least (pos m) (negsuc n) d some h = grind (integers)
+floor_least (negsuc m) (pos n) d some h = grind (integers)
+floor_least (negsuc m) (negsuc n) d some h = grind (integers, div-mul-le_self m d)
+
+-- `div_euclid` by a positive number is that division.
+pub euclid_most : (p q b : ℤ) → pos 0 <ℤ b → p ≤ℤ q *ℤ b → div_euclid p b ≤ℤ q
+euclid_most p q (pos zero) some h = absurd (grind integers)
+euclid_most p q (pos (suc n)) some h = let most = floor_most p q (suc n) omega h in grind integers
+euclid_most p q (negsuc n) some h = absurd (grind integers)
+
+pub euclid_least : (p q b : ℤ) → pos 0 <ℤ b → q *ℤ b ≤ℤ p → q ≤ℤ div_euclid p b
+euclid_least p q (pos zero) some h = absurd (grind integers)
+euclid_least p q (pos (suc n)) some h = let least = floor_least p q (suc n) omega h in grind integers
+euclid_least p q (negsuc n) some h = absurd (grind integers)
+
+zero_times : (b : ℤ) → pos 0 *ℤ b ≤ℤ pos 0 × pos 0 ≤ℤ pos 0 *ℤ b
+zero_times b = grind integers
+
+pub euclid_between : (p q b : ℤ) → pos 0 <ℤ b → Between (pos 0) (q *ℤ b) p → Between (pos 0) q (div_euclid p b)
+euclid_between p q b some (inl (low, high)) =
+    inl (euclid_least p (pos 0) b some (grind (integers, zero_times b)), euclid_most p q b some high)
+euclid_between p q b some (inr (low, high)) =
+    inr (euclid_least p q b some low, euclid_most p (pos 0) b some (grind (integers, zero_times b)))

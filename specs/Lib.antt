@@ -1,0 +1,48 @@
+from RattleGenerated.Prelude use pos, ℤ, ◌-ℤ◌, ◌*ℤ◌, ◌+ℤ◌, ◌≤ℤ◌, ◌<ℤ◌, ℕ
+from Prim.Native.Nat use ◌+◌, ◌/◌, ◌≤◌
+from RattleIntegers.Integer use floor_div, neg_ℤ, magnitude
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+pub from native.List use replicate
+
+-- Sizes ----------------------------------------------------------------------
+
+-- A side of the picture, in pixels.
+abbrev pub IsSide : ℕ → Type 0
+IsSide n = (1 ≤ n) × (n ≤ 4096)
+
+-- How many 8 x 8 tiles cover n pixels.
+abbrev pub tiles : ℕ → ℕ
+tiles n = (n + 7) / 8
+
+abbrev pub SameSize : (w h w' h' : ℕ) → Type 0
+SameSize w h w' h' = (w' ≡ w) × (h' ≡ h)
+
+-- Bounds ---------------------------------------------------------------------
+
+-- At most `limit` from zero.
+abbrev pub Within : ℤ → ℤ → Type 0
+Within limit a = (neg_ℤ limit ≤ℤ a) × (a ≤ℤ limit)
+
+-- Between a and b, whichever is less.
+abbrev pub Between : ℤ → ℤ → ℤ → Type 0
+Between a b it = ((a ≤ℤ it) × (it ≤ℤ b)) ⊎ ((b ≤ℤ it) × (it ≤ℤ a))
+
+-- No point is farther than this from a plane: 2^34.
+abbrev pub far_away : ℤ
+far_away = pos 131072 *ℤ pos 131072
+
+-- A raw coordinate times 2^24 at most: 2^55.
+abbrev pub projected : ℤ
+projected = pos 65536 *ℤ pos 32768 *ℤ (pos 4096 *ℤ pos 4096)
+
+-- Where a corner can be on the screen's grid, in 1/16 pixel.
+abbrev pub OnGrid : ℤ → Type 0
+OnGrid a = (neg_ℤ (pos 65536) ≤ℤ a) × (a ≤ℤ pos 131072)
+
+-- Clipping -------------------------------------------------------------------
+
+-- From the inside end a toward the outside end b, rounded down: a + floor((b - a) * da / (da - db)).
+abbrev pub cut : (a b da db : ℤ) → ℤ
+cut a b da db = a +ℤ floor_div ((b -ℤ a) *ℤ da) (magnitude (da -ℤ db))

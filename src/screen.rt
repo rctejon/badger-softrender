@@ -1,0 +1,51 @@
+//! Step 3: from clip space to the pixel grid, in 1/16 pixel, y down.
+
+use crate::clip::Ahead;
+
+/// A corner on the screen. The bounds keep every sum of the fill inside 64 bits.
+#[derive(Clone, Copy)]
+pub(crate) struct Point {
+    pub(crate) x: i64,
+    pub(crate) y: i64,
+    pub(crate) z: i64,
+    ghost near_screen: { specs.OnGrid x × specs.OnGrid y },
+    ghost deep: { (pos 0 ≤ℤ z) × (z ≤ℤ pos 16777 *ℤ pos 1000 +ℤ pos 215) },
+}
+
+fn limit(value: i64, low: i64, high: i64) -> i64
+    requires { low ≤ℤ high }
+    ensures { (low ≤ℤ result) × (result ≤ℤ high) }
+{
+    if value < low {
+        low
+    } else if value > high {
+        high
+    } else {
+        value
+    }
+}
+
+/// `floor(value * scale / w)`. The near plane keeps `w` above zero, so nothing here divides by zero.
+fn project(value: i32, scale: i64, w: i32) -> i64
+    requires ahead { types.clip-NEAR ≤ℤ w }
+    requires small { (pos 0 ≤ℤ scale) × (scale ≤ℤ pos 4096 *ℤ pos 4096) }
+    ensures { specs.Within specs.projected result }
+{
+    let top = value as i64 * scale;
+    prove! { specs.Within specs.projected top };
+    top.div_euclid(w as i64)
+}
+
+pub(crate) fn to_screen(p: &Ahead, width: usize, height: usize) -> Point
+    requires { specs.IsSide width × specs.IsSide height }
+{
+    let (half_w, half_h) = (8 * width as i64, 8 * height as i64);
+    let x = half_w + project(p.x, half_w, p.w);
+    let y = half_h - project(p.y, half_h, p.w);
+    let z = project(p.z, 16_777_215, p.w);
+    Point {
+        x: limit(x, -65_536, 131_072),
+        y: limit(y, -65_536, 131_072),
+        z: limit(z, 0, 16_777_215),
+    }
+}

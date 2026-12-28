@@ -1,0 +1,100 @@
+//! The picture: a colour and a depth for each pixel, and the farthest depth of each 8 x 8 tile.
+
+use alloc::vec::{Vec, from_elem};
+
+/// A depth that nothing is behind, 2^24. A drawn pixel is always nearer.
+pub const FARTHEST: u32 = 16_777_216;
+
+/// A stored depth. The bound is what keeps depth times area inside 64 bits.
+#[derive(Clone, Copy)]
+pub(crate) struct Depth {
+    pub(crate) z: u32,
+    ghost fits: { z ≤ 4096 * 4096 },
+}
+
+impl Depth {
+    pub(crate) const FARTHEST: Depth = Depth { z: FARTHEST };
+}
+
+/// How many 8 x 8 tiles cover this many pixels.
+pub(crate) fn tiles(pixels: usize) -> usize
+    requires { pixels ≤ 4096 }
+    ensures { result ≡ specs.tiles pixels }
+{
+    (pixels + 7) / 8
+}
+
+/// A picture of `width` x `height` pixels, top row first.
+#[derive(Drop)]
+pub struct Target {
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+    pub(crate) colour: Vec<[u8; 4]>,
+    pub(crate) depth: Vec<Depth>,
+    /// No pixel of a tile is farther than this.
+    pub(crate) far: Vec<Depth>,
+    ghost sides: { specs.IsSide width × specs.IsSide height },
+    ghost pixels: { (length colour ≡ height * width) × (length depth ≡ height * width) },
+    ghost blocks: { length far ≡ specs.tiles height * specs.tiles width },
+}
+
+impl Target {
+    /// A black, transparent, empty picture. `None` unless both sides are 1 to 4096.
+    pub fn new(width: u32, height: u32) -> Option<Target>
+        ensures size { (it : _) → result ≡ Some it → (it.width ≡ width) × (it.height ≡ height) }
+        ensures works { specs.IsSide width → specs.IsSide height → ¬ (result ≡ None) }
+    {
+        if width < 1 || width > 4096 || height < 1 || height > 4096 {
+            return None;
+        }
+        let (w, h) = (width as usize, height as usize);
+        prove! { h * w ≤ 4096 * 4096 };
+        prove! { specs.tiles h * specs.tiles w ≤ 4096 * 4096 };
+        Some(Target {
+            width: w,
+            height: h,
+            colour: from_elem([0; 4], h * w),
+            depth: from_elem(Depth::FARTHEST, h * w),
+            far: from_elem(Depth::FARTHEST, tiles(h) * tiles(w)),
+        })
+    }
+
+    pub fn width(&self) -> u32
+        ensures { result ≡ self.now.width }
+    {
+        self.width as u32
+    }
+
+    pub fn height(&self) -> u32
+        ensures { result ≡ self.now.height }
+    {
+        self.height as u32
+    }
+
+    /// One colour everywhere, and nothing in front of anything.
+    pub fn clear(&mut self, colour: [u8; 4])
+        ensures size { specs.SameSize self.old.width self.old.height self.new.width self.new.height }
+        ensures all { self.new.colour ≡ specs.replicate (length self.old.colour) colour }
+    {
+        self.colour.fill(colour);
+        self.depth.fill(Depth::FARTHEST);
+        self.far.fill(Depth::FARTHEST);
+    }
+
+    /// The picture as RGBA bytes, 4 for each pixel, top row first.
+    pub fn bytes(&self) -> &[u8]
+        ensures { length result.now ≡ self.now.height * self.now.width * 4 }
+    {
+        self.colour.as_flattened()
+    }
+
+    /// The depth of a pixel, or `None` outside the picture.
+    pub fn depth(&self, x: u32, y: u32) -> Option<u32> {
+        let (x, y) = (x as usize, y as usize);
+        if x < self.width && y < self.height {
+            Some(self.depth[y * self.width + x].z)
+        } else {
+            None
+        }
+    }
+}

@@ -1,0 +1,14 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Clip ⦃this_target : ThisTarget⦄ where
+
+from Rattle.badger_softrender.crate.needs use clip-between-prove-2-goal
+from Rattle.badger_softrender.crate.proofs.Rounding use euclid_between
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.badger_softrender.specs use Between
+from RattleGenerated.Prelude use pos, ◌-ℤ◌
+from std.Path use subst⁻¹
+
+pub clip-between-prove-2 {𝓁} : clip-between-prove-2-goal {𝓁}
+clip-between-prove-2 known =
+    subst⁻¹ (λ step. Between (pos 0) (known.args.b -ℤ known.args.a) step) known.div_euclid-step.ensures.value
+      (euclid_between _ _ (known.args.da -ℤ known.args.db) (grind (auto, known.requires)) known.prove)

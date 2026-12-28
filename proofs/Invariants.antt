@@ -1,0 +1,17 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.badger_softrender.crate.given use clip-cut-given
+from Rattle.badger_softrender.specs use Within, far_away
+from RattleGenerated.Prelude use pos, ◌<ℤ◌
+from Prim.Native.Nat use ◌≤◌, ◌<◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+abbrev pub clip-cut {𝓁} : clip-cut-given {𝓁, _}
+clip-cut = record {
+  search = λ now. (now.lowest < now.count) × Within far_away now.least;
+  -- Before the first inside point, the one before is outside.
+  walk = λ now. (now.len ≤ now.j) × (now.end ≤ now.len) × Within far_away now.before_d
+    × ((0 < now.len) ⊎ (now.before_d <ℤ pos 0));
+}
