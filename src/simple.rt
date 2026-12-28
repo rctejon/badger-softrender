@@ -1,0 +1,69 @@
+//! Step 5: the simple rule. This is the definition of the picture: every pixel is tested on its own.
+//! `tiles` is a faster way to the same bytes, and the tests hold it to this one.
+
+use crate::clip::{Vertex, clip};
+use crate::face::{Faces, Triangle, edge, face, is_top_left};
+use crate::products::weigh;
+use crate::screen::{Point, to_screen};
+use crate::target::{Depth, Target};
+
+/// Whether an edge's value puts a pixel inside: above 0, or 0 on a top or left edge.
+fn is_inside(e: i64, p: &Point, q: &Point) -> bool
+    ensures { result ≡ true → pos 0 ≤ℤ e }
+{
+    e > 0 || (e == 0 && is_top_left(p, q))
+}
+
+/// The depth of a pixel, or `None` if the triangle doesn't cover it.
+fn depth_at(t: &Triangle, x: usize, y: usize) -> Option<i64>
+    requires { (x < 4096) × (y < 4096) }
+    ensures { (z : _) → result ≡ Some z → pos 0 ≤ℤ z }
+{
+    let (px, py) = (16 * x as i64 + 8, 16 * y as i64 + 8);
+    let e0 = edge(&t.p1, &t.p2, px, py);
+    let e1 = edge(&t.p2, &t.p0, px, py);
+    let e2 = edge(&t.p0, &t.p1, px, py);
+    if is_inside(e0, &t.p1, &t.p2) && is_inside(e1, &t.p2, &t.p0) && is_inside(e2, &t.p0, &t.p1) {
+        let sum = weigh(e0, t.p0.z) + weigh(e1, t.p1.z) + weigh(e2, t.p2.z);
+        prove! { pos 0 ≤ℤ sum };
+        Some(sum.div_euclid(t.area))
+    } else {
+        None
+    }
+}
+
+fn fill(target: &mut Target, t: &Triangle, colour: [u8; 4])
+    ensures { specs.SameSize target.old.width target.old.height target.new.width target.new.height }
+{
+    for y in 0..target.height {
+        prove! { y * target.old.width + target.old.width ≤ target.old.height * target.old.width };
+        for x in 0..target.width {
+            if let Some(z) = depth_at(t, x, y) {
+                let i = y * target.width + x;
+                // The nearest wins, and the first drawn wins a tie.
+                if z < target.depth[i].z as i64 {
+                    target.depth[i] = Depth { z: z as u32 };
+                    target.colour[i] = colour;
+                }
+            }
+        }
+    }
+}
+
+/// Draws a triangle by the simple rule. Slow; for tests.
+pub fn triangle_simple(target: &mut Target, v: [Vertex; 3], colour: [u8; 4], faces: Faces)
+    ensures size { specs.SameSize target.old.width target.old.height target.new.width target.new.height }
+{
+    let polygon = clip(&v);
+    if polygon.count < 3 {
+        return;
+    }
+    let first = to_screen(&polygon.points[0], target.width, target.height);
+    for i in 2..polygon.count {
+        let p = to_screen(&polygon.points[i - 1], target.width, target.height);
+        let q = to_screen(&polygon.points[i], target.width, target.height);
+        if let Some(t) = face(&first, &p, &q, faces) {
+            fill(target, &t, colour);
+        }
+    }
+}

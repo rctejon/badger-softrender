@@ -24,6 +24,21 @@ pub(crate) fn tiles(pixels: usize) -> usize
     (pixels + 7) / 8
 }
 
+/// How much work the fast way did since the last `clear`. It never changes a pixel.
+#[derive(Clone, Copy)]
+pub struct Counts {
+    /// 64 x 64 blocks and 8 x 8 tiles that were classified.
+    pub blocks: u64,
+    /// Tiles that were skipped, since all they hold is nearer.
+    pub skipped: u64,
+    /// Pixels that were looked at one by one.
+    pub pixels: u64,
+}
+
+impl Counts {
+    pub(crate) const NONE: Counts = Counts { blocks: 0, skipped: 0, pixels: 0 };
+}
+
 /// A picture of `width` x `height` pixels, top row first.
 #[derive(Drop)]
 pub struct Target {
@@ -33,6 +48,7 @@ pub struct Target {
     pub(crate) depth: Vec<Depth>,
     /// No pixel of a tile is farther than this.
     pub(crate) far: Vec<Depth>,
+    pub(crate) counts: Counts,
     ghost sides: { specs.IsSide width × specs.IsSide height },
     ghost pixels: { (length colour ≡ height * width) × (length depth ≡ height * width) },
     ghost blocks: { length far ≡ specs.tiles height * specs.tiles width },
@@ -56,6 +72,7 @@ impl Target {
             colour: from_elem([0; 4], h * w),
             depth: from_elem(Depth::FARTHEST, h * w),
             far: from_elem(Depth::FARTHEST, tiles(h) * tiles(w)),
+            counts: Counts::NONE,
         })
     }
 
@@ -79,6 +96,11 @@ impl Target {
         self.colour.fill(colour);
         self.depth.fill(Depth::FARTHEST);
         self.far.fill(Depth::FARTHEST);
+        self.counts = Counts::NONE;
+    }
+
+    pub fn counts(&self) -> Counts {
+        self.counts
     }
 
     /// The picture as RGBA bytes, 4 for each pixel, top row first.
@@ -86,6 +108,30 @@ impl Target {
         ensures { length result.now ≡ self.now.height * self.now.width * 4 }
     {
         self.colour.as_flattened()
+    }
+
+    #[inline]
+    pub(crate) fn count_block(&mut self)
+        ensures size { specs.SameSize self.old.width self.old.height self.new.width self.new.height }
+        ensures same { (self.new.colour ≡ self.old.colour) × (self.new.depth ≡ self.old.depth) × (self.new.far ≡ self.old.far) }
+    {
+        self.counts.blocks = self.counts.blocks.wrapping_add(1);
+    }
+
+    #[inline]
+    pub(crate) fn count_skipped(&mut self)
+        ensures size { specs.SameSize self.old.width self.old.height self.new.width self.new.height }
+        ensures same { (self.new.colour ≡ self.old.colour) × (self.new.depth ≡ self.old.depth) × (self.new.far ≡ self.old.far) }
+    {
+        self.counts.skipped = self.counts.skipped.wrapping_add(1);
+    }
+
+    #[inline]
+    pub(crate) fn count_pixels(&mut self, n: usize)
+        ensures size { specs.SameSize self.old.width self.old.height self.new.width self.new.height }
+        ensures same { (self.new.colour ≡ self.old.colour) × (self.new.depth ≡ self.old.depth) × (self.new.far ≡ self.old.far) }
+    {
+        self.counts.pixels = self.counts.pixels.wrapping_add(n as u64);
     }
 
     /// The depth of a pixel, or `None` outside the picture.

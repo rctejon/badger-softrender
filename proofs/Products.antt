@@ -1,0 +1,19 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Products ⦃this_target : ThisTarget⦄ where
+
+-- How large a product can be.
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌≤◌
+from Rattle.badger_softrender.specs use Within
+from RattleIntegers.Integer use negsuc, pos, ℤ, ◌*ℤ◌
+from RattleIntegers.Proofs.Integer use integers
+from native.Nat use mul-le-mul
+
+pub mul_within : (m n : ℕ) (a b : ℤ) → Within (pos m) a → Within (pos n) b → Within (pos (m * n)) (a *ℤ b)
+mul_within m n (pos a) (pos b) p q =
+    let most : a * b ≤ m * n = mul-le-mul (grind (integers, p)) (grind (integers, q)) in grind (integers, most)
+mul_within m n (pos a) (negsuc b) p q =
+    let most : a * suc b ≤ m * n = mul-le-mul (grind (integers, p)) (grind (integers, q)) in grind (integers, most)
+mul_within m n (negsuc a) (pos b) p q =
+    let most : suc a * b ≤ m * n = mul-le-mul (grind (integers, p)) (grind (integers, q)) in grind (integers, most)
+mul_within m n (negsuc a) (negsuc b) p q =
+    let most : suc a * suc b ≤ m * n = mul-le-mul (grind (integers, p)) (grind (integers, q)) in grind (integers, most)

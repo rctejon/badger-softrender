@@ -1,0 +1,164 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Planes ⦃this_target : ThisTarget⦄ where
+
+-- A plane changes by `right` at each step to the right, fits 64 bits at every pixel,
+-- and the depth's plane is the edges' planes, each times a corner's depth.
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.badger_softrender.crate.proofs.Products use mul_within
+from Rattle.badger_softrender.specs use IsDepth, IsNext, Within, edge_most, plane, plane_most, start_most, step_most, weighed
+from Rattle.core.specs.Lemmas.Numbers.Integers.Ring use
+    *ℤ-+ℤ, *ℤ-one, *ℤ_assoc, *ℤ_comm, +ℤ-*ℤ, +ℤ_assoc, +ℤ_comm
+from RattleIntegers.Integer use negsuc, pos, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌<ℤ◌, ◌≤ℤ◌
+from RattleIntegers.Proofs.Integer use integers
+from native.Nat use mul-le-mul
+from std.Path use ap, refl, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+pub plane_next : (r d s : ℤ) (x : ℕ) (y : ℤ) → plane r d s (pos (x + 1)) y ≡ plane r d s (pos x) y +ℤ r
+plane_next r d s x y =
+    let more : r *ℤ pos (x + 1) ≡ r *ℤ pos x +ℤ r = *ℤ-+ℤ r (pos x) (pos 1) ∙ ap (λ a. r *ℤ pos x +ℤ a) (*ℤ-one r) in
+    ap (λ a. a +ℤ d *ℤ y +ℤ s) more
+    ∙ ap (λ a. a +ℤ s) (+ℤ_assoc (r *ℤ pos x) r (d *ℤ y) ∙ ap (λ a. r *ℤ pos x +ℤ a) (+ℤ_comm r (d *ℤ y))
+        ∙ sym (+ℤ_assoc (r *ℤ pos x) (d *ℤ y) r))
+    ∙ +ℤ_assoc (r *ℤ pos x +ℤ d *ℤ y) r s ∙ ap (λ a. r *ℤ pos x +ℤ d *ℤ y +ℤ a) (+ℤ_comm r s)
+    ∙ sym (+ℤ_assoc (r *ℤ pos x +ℤ d *ℤ y) s r)
+
+steps_small : (r : ℤ) (x : ℕ) → Within step_most r → x ≤ 4096 → Within (step_most *ℤ pos 4096) (r *ℤ pos x)
+steps_small r x small near = mul_within _ 4096 r (pos x) small (grind (integers, near))
+
+pub plane_small : (r d s : ℤ) (x y : ℕ) → Within step_most r → Within step_most d → Within start_most s
+    → x ≤ 4096 → y ≤ 4096 → Within plane_most (plane r d s (pos x) (pos y))
+plane_small r d s x y hr hd hs hx hy =
+    let across = steps_small r x hr hx in
+    let along = steps_small d y hd hy in
+    sums (r *ℤ pos x) (d *ℤ pos y) s across along hs
+  where
+    sums : (a b c : ℤ) → Within (step_most *ℤ pos 4096) a → Within (step_most *ℤ pos 4096) b → Within start_most c
+        → Within plane_most (a +ℤ b +ℤ c)
+    sums a b c p q t = grind (integers, p, q, t)
+
+times_not_negative : (a b : ℤ) → pos 0 ≤ℤ a → pos 0 ≤ℤ b → pos 0 ≤ℤ a *ℤ b
+times_not_negative (pos a) (pos b) p q = grind integers
+times_not_negative (pos a) (negsuc b) p q = absurd (grind (integers, q))
+times_not_negative (negsuc a) b p q = absurd (grind (integers, p))
+
+pub weighed_not_negative : (a b c z0 z1 z2 : ℤ) → pos 0 ≤ℤ a → pos 0 ≤ℤ b → pos 0 ≤ℤ c
+    → pos 0 ≤ℤ z0 → pos 0 ≤ℤ z1 → pos 0 ≤ℤ z2 → pos 0 ≤ℤ weighed a b c z0 z1 z2
+weighed_not_negative a b c z0 z1 z2 pa pb pc p0 p1 p2 =
+    sums _ _ _ (times_not_negative a z0 pa p0) (times_not_negative b z1 pb p1) (times_not_negative c z2 pc p2)
+  where
+    sums : (a b c : ℤ) → pos 0 ≤ℤ a → pos 0 ≤ℤ b → pos 0 ≤ℤ c → pos 0 ≤ℤ a +ℤ b +ℤ c
+    sums a b c p q t = grind (integers, p, q, t)
+
+-- (r x + d y + s) z = (r z) x + (d z) y + s z
+spread : (r d s x y z : ℤ) → plane r d s x y *ℤ z ≡ plane (r *ℤ z) (d *ℤ z) (s *ℤ z) x y
+spread r d s x y z =
+    +ℤ-*ℤ (r *ℤ x +ℤ d *ℤ y) s z ∙ ap (λ a. a +ℤ s *ℤ z) (+ℤ-*ℤ (r *ℤ x) (d *ℤ y) z)
+    ∙ ap (λ a. a +ℤ d *ℤ y *ℤ z +ℤ s *ℤ z) (swap r x) ∙ ap (λ a. r *ℤ z *ℤ x +ℤ a +ℤ s *ℤ z) (swap d y)
+  where
+    swap : (a b : ℤ) → a *ℤ b *ℤ z ≡ a *ℤ z *ℤ b
+    swap a b = *ℤ_assoc a b z ∙ ap (λ c. a *ℤ c) (*ℤ_comm b z) ∙ sym (*ℤ_assoc a z b)
+
+-- Two planes add up to the plane of the sums.
+swap_middle : (a b c d : ℤ) → (a +ℤ b) +ℤ (c +ℤ d) ≡ (a +ℤ c) +ℤ (b +ℤ d)
+swap_middle a b c d =
+    +ℤ_assoc a b (c +ℤ d)
+    ∙ ap (λ e. a +ℤ e) (sym (+ℤ_assoc b c d) ∙ ap (λ e. e +ℤ d) (+ℤ_comm b c) ∙ +ℤ_assoc c b d)
+    ∙ sym (+ℤ_assoc a c (b +ℤ d))
+
+add_planes : (r d s r' d' s' x y : ℤ)
+    → plane r d s x y +ℤ plane r' d' s' x y ≡ plane (r +ℤ r') (d +ℤ d') (s +ℤ s') x y
+add_planes r d s r' d' s' x y =
+    swap_middle (r *ℤ x +ℤ d *ℤ y) s (r' *ℤ x +ℤ d' *ℤ y) s'
+    ∙ ap (λ a. a +ℤ (s +ℤ s')) (swap_middle (r *ℤ x) (d *ℤ y) (r' *ℤ x) (d' *ℤ y))
+    ∙ ap (λ a. a +ℤ (d *ℤ y +ℤ d' *ℤ y) +ℤ (s +ℤ s')) (sym (+ℤ-*ℤ r r' x))
+    ∙ ap (λ a. (r +ℤ r') *ℤ x +ℤ a +ℤ (s +ℤ s')) (sym (+ℤ-*ℤ d d' y))
+
+pub weighed_plane : (r0 d0 s0 r1 d1 s1 r2 d2 s2 z0 z1 z2 x y : ℤ)
+    → weighed (plane r0 d0 s0 x y) (plane r1 d1 s1 x y) (plane r2 d2 s2 x y) z0 z1 z2
+      ≡ plane (weighed r0 r1 r2 z0 z1 z2) (weighed d0 d1 d2 z0 z1 z2) (weighed s0 s1 s2 z0 z1 z2) x y
+weighed_plane r0 d0 s0 r1 d1 s1 r2 d2 s2 z0 z1 z2 x y =
+    ap (λ a. a +ℤ plane r1 d1 s1 x y *ℤ z1 +ℤ plane r2 d2 s2 x y *ℤ z2) (spread r0 d0 s0 x y z0)
+    ∙ ap (λ a. plane (r0 *ℤ z0) (d0 *ℤ z0) (s0 *ℤ z0) x y +ℤ a +ℤ plane r2 d2 s2 x y *ℤ z2) (spread r1 d1 s1 x y z1)
+    ∙ ap (λ a. plane (r0 *ℤ z0) (d0 *ℤ z0) (s0 *ℤ z0) x y +ℤ plane (r1 *ℤ z1) (d1 *ℤ z1) (s1 *ℤ z1) x y +ℤ a)
+        (spread r2 d2 s2 x y z2)
+    ∙ ap (λ a. a +ℤ plane (r2 *ℤ z2) (d2 *ℤ z2) (s2 *ℤ z2) x y)
+        (add_planes (r0 *ℤ z0) (d0 *ℤ z0) (s0 *ℤ z0) (r1 *ℤ z1) (d1 *ℤ z1) (s1 *ℤ z1) x y)
+    ∙ add_planes (r0 *ℤ z0 +ℤ r1 *ℤ z1) (d0 *ℤ z0 +ℤ d1 *ℤ z1) (s0 *ℤ z0 +ℤ s1 *ℤ z1)
+        (r2 *ℤ z2) (d2 *ℤ z2) (s2 *ℤ z2) x y
+
+pub weighed_steps : (a b c z0 z1 z2 : ℤ)
+    → Within (pos (16 * 196608)) a → Within (pos (16 * 196608)) b → Within (pos (16 * 196608)) c
+    → IsDepth z0 → IsDepth z1 → IsDepth z2 → Within step_most (weighed a b c z0 z1 z2)
+weighed_steps a b c z0 z1 z2 pa pb pc p0 p1 p2 = sums _ _ _ (one a z0 pa p0) (one b z1 pb p1) (one c z2 pc p2)
+  where
+    one : (a z : ℤ) → Within (pos (16 * 196608)) a → IsDepth z → Within (pos (16 * 196608 * (4096 * 4096))) (a *ℤ z)
+    one a z p q = mul_within (16 * 196608) (4096 * 4096) a z p (grind (integers, q))
+    sums : (a b c : ℤ) → Within (pos (16 * 196608 * (4096 * 4096))) a → Within (pos (16 * 196608 * (4096 * 4096))) b
+        → Within (pos (16 * 196608 * (4096 * 4096))) c → Within step_most (a +ℤ b +ℤ c)
+    sums a b c p q t = grind (integers, p, q, t)
+
+-- Further along by i, up to m, a plane falls by at most m steps of `low`, which is at most 0 and at most its step.
+fall_one : (a low : ℤ) (i m : ℕ) → low ≤ℤ a → low ≤ℤ pos 0 → i ≤ m → low *ℤ pos m ≤ℤ a *ℤ pos i
+fall_one (pos a) (pos low) i m p q h = grind (integers, q)
+fall_one (pos a) (negsuc low) i m p q h = grind integers
+fall_one (negsuc a) (pos low) i m p q h = absurd (grind (integers, p))
+fall_one (negsuc a) (negsuc low) i m p q h =
+    let most : suc a * i ≤ suc low * m = mul-le-mul (grind (integers, p)) h in grind (integers, most)
+
+pub fall_both : (r d low_r low_d : ℤ) (i j m : ℕ) → low_r ≤ℤ r → low_r ≤ℤ pos 0 → low_d ≤ℤ d → low_d ≤ℤ pos 0
+    → i ≤ m → j ≤ m → (low_r +ℤ low_d) *ℤ pos m ≤ℤ r *ℤ pos i +ℤ d *ℤ pos j
+fall_both r d low_r low_d i j m pr nr pd nd hi hj =
+    subst⁻¹ (λ a. a ≤ℤ r *ℤ pos i +ℤ d *ℤ pos j) (+ℤ-*ℤ low_r low_d (pos m))
+      (sums _ _ _ _ (fall_one r low_r i m pr nr hi) (fall_one d low_d j m pd nd hj))
+  where
+    sums : (a b c d : ℤ) → a ≤ℤ c → b ≤ℤ d → a +ℤ b ≤ℤ c +ℤ d
+    sums a b c d p q = grind (integers, p, q)
+
+-- A plane at a pixel, from its value at another pixel up and to the left.
+pub plane_from : (r d s : ℤ) (x y i j : ℕ)
+    → plane r d s (pos (x + i)) (pos (y + j)) ≡ plane r d s (pos x) (pos y) +ℤ (r *ℤ pos i +ℤ d *ℤ pos j)
+plane_from r d s x y i j =
+    ap (λ a. a +ℤ d *ℤ pos (y + j) +ℤ s) (*ℤ-+ℤ r (pos x) (pos i))
+    ∙ ap (λ a. r *ℤ pos x +ℤ r *ℤ pos i +ℤ a +ℤ s) (*ℤ-+ℤ d (pos y) (pos j))
+    ∙ move (r *ℤ pos x) (r *ℤ pos i) (d *ℤ pos y) (d *ℤ pos j) s
+  where
+    move : (a b c d s : ℤ) → a +ℤ b +ℤ (c +ℤ d) +ℤ s ≡ a +ℤ c +ℤ s +ℤ (b +ℤ d)
+    move a b c d s =
+        ap (λ e. e +ℤ s) (swap_middle a b c d) ∙ +ℤ_assoc (a +ℤ c) (b +ℤ d) s
+        ∙ ap (λ e. a +ℤ c +ℤ e) (+ℤ_comm (b +ℤ d) s) ∙ sym (+ℤ_assoc (a +ℤ c) s (b +ℤ d))
+
+-- What a tile's lowest corner shows of all its pixels.
+pub not_below : (r d s fall : ℤ) (x0 y0 x y : ℕ)
+    → ((i j : ℕ) → pos i <ℤ pos 8 → pos j <ℤ pos 8 → fall ≤ℤ r *ℤ pos i +ℤ d *ℤ pos j)
+    → pos 0 ≤ℤ plane r d s (pos x0) (pos y0) +ℤ fall
+    → x0 ≤ x → x < x0 + 8 → y0 ≤ y → y < y0 + 8 → pos 0 ≤ℤ plane r d s (pos x) (pos y)
+not_below r d s fall x0 y0 x y falls above hx0 hx1 hy0 hy1 =
+    let i = x - x0 in
+    let j = y - y0 in
+    let is_x : x ≡ x0 + i = omega in
+    let is_y : y ≡ y0 + j = omega in
+    let near : pos i <ℤ pos 8 = record { by_parts = omega } in
+    let near' : pos j <ℤ pos 8 = record { by_parts = omega } in
+    subst⁻¹ (λ (a : ℤ). pos 0 ≤ℤ a) ((λ k. plane r d s (pos (is_x k)) (pos (is_y k))) ∙ plane_from r d s x0 y0 i j)
+      (sums (plane r d s (pos x0) (pos y0)) fall (r *ℤ pos i +ℤ d *ℤ pos j) above (falls i j near near'))
+  where
+    sums : (a b c : ℤ) → pos 0 ≤ℤ a +ℤ b → b ≤ℤ c → pos 0 ≤ℤ a +ℤ c
+    sums a b c p q = grind (integers, p, q)
+
+-- The next pixel's value.
+pub next_fits : (r d s value : ℤ) (x y : ℕ) → value ≡ plane r d s (pos x) (pos y)
+    → Within step_most r × Within step_most d × Within start_most s → x < 4096 → y < 4096 → IsNext value r d s x y
+next_fits r d s value x y is (hr, hd, hs) hx hy =
+    let next = ap (λ a. a +ℤ r) is ∙ sym (plane_next r d s x (pos y)) in
+    (next, subst⁻¹ (Within plane_most) next (plane_small r d s (x + 1) y hr hd hs (omega only hx) (omega only hy)))
+
+-- Where all three edges are at least 0, the depth is too.
+pub covered_sum : (r0 d0 s0 r1 d1 s1 r2 d2 s2 z0 z1 z2 r d s e0 e1 e2 sum x y : ℤ)
+    → r ≡ weighed r0 r1 r2 z0 z1 z2 → d ≡ weighed d0 d1 d2 z0 z1 z2 → s ≡ weighed s0 s1 s2 z0 z1 z2
+    → e0 ≡ plane r0 d0 s0 x y → e1 ≡ plane r1 d1 s1 x y → e2 ≡ plane r2 d2 s2 x y → sum ≡ plane r d s x y
+    → pos 0 ≤ℤ e0 → pos 0 ≤ℤ e1 → pos 0 ≤ℤ e2 → pos 0 ≤ℤ z0 → pos 0 ≤ℤ z1 → pos 0 ≤ℤ z2 → pos 0 ≤ℤ sum
+covered_sum r0 d0 s0 r1 d1 s1 r2 d2 s2 z0 z1 z2 r d s e0 e1 e2 sum x y hr hd hs h0 h1 h2 is p0 p1 p2 q0 q1 q2 =
+    subst⁻¹ (λ (a : ℤ). pos 0 ≤ℤ a)
+      (is ∙ (λ i. plane (hr i) (hd i) (hs i) x y) ∙ sym (weighed_plane r0 d0 s0 r1 d1 s1 r2 d2 s2 z0 z1 z2 x y)
+        ∙ sym (λ i. weighed (h0 i) (h1 i) (h2 i) z0 z1 z2))
+      (weighed_not_negative e0 e1 e2 z0 z1 z2 p0 p1 p2 q0 q1 q2)

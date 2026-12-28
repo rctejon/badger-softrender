@@ -1,0 +1,404 @@
+//! Step 6, C+: tiny triangles pixel by pixel, larger ones by 64 x 64 blocks and then 8 x 8 tiles.
+//! It gives the bytes of `simple`.
+
+use crate::clip::{Vertex, clip};
+use crate::face::{Faces, Triangle, edge, face, is_top_left};
+use crate::products::weigh;
+use crate::screen::{Point, to_screen};
+use crate::target::{Depth, Target, tiles};
+
+/// A value at every pixel: `right * x + down * y + start`.
+#[derive(Clone, Copy)]
+struct Plane {
+    right: i64,
+    down: i64,
+    start: i64,
+    ghost small: {
+        specs.Within specs.step_most right × specs.Within specs.step_most down
+        × specs.Within specs.start_most start
+    },
+}
+
+impl Plane {
+    #[inline]
+    fn at(&self, x: usize, y: usize) -> i64
+        requires { (x ≤ 4096) × (y ≤ 4096) }
+        ensures exact { result ≡ specs.plane self.now.right self.now.down self.now.start (pos x) (pos y) }
+        ensures small { specs.Within specs.plane_most result }
+    {
+        let (across, along) = (self.right * x as i64, self.down * y as i64);
+        prove! { specs.Within (pos 4096 *ℤ specs.step_most) across × specs.Within (pos 4096 *ℤ specs.step_most) along };
+        across + along + self.start
+    }
+
+    /// The most that it grows from a square's first pixel to any other of its `size` x `size` pixels.
+    #[inline]
+    fn rise(&self, size: i64) -> i64
+        requires { (pos 1 ≤ℤ size) × (size ≤ℤ pos 64) }
+        ensures small { (pos 0 ≤ℤ result) × (result ≤ℤ pos 128 *ℤ specs.step_most) }
+    {
+        let (right, down) = (if self.right > 0 { self.right } else { 0 }, if self.down > 0 { self.down } else { 0 });
+        (right + down) * (size - 1)
+    }
+
+    /// The most that it falls. Not above 0.
+    #[inline]
+    fn fall(&self, size: i64) -> i64
+        requires { (pos 1 ≤ℤ size) × (size ≤ℤ pos 64) }
+        ensures small { (result ≤ℤ pos 0) × (pos 0 -ℤ pos 128 *ℤ specs.step_most ≤ℤ result) }
+        ensures lowest {
+            (i j : ℕ) → pos i <ℤ size → pos j <ℤ size
+            → result ≤ℤ self.now.right *ℤ pos i +ℤ self.now.down *ℤ pos j
+        }
+    {
+        let (right, down) = (if self.right < 0 { self.right } else { 0 }, if self.down < 0 { self.down } else { 0 });
+        prove! {
+            (right ≤ℤ self.now.right) × (right ≤ℤ pos 0) × (down ≤ℤ self.now.down) × (down ≤ℤ pos 0)
+            × (pos (specs.magnitude (size -ℤ pos 1)) ≡ size -ℤ pos 1)
+        };
+        (right + down) * (size - 1)
+    }
+}
+
+/// An edge from `p` to `q`, by pixels. A pixel is inside if the value is `least` or more.
+fn edge_plane(p: &Point, q: &Point) -> Plane
+    ensures {
+        specs.Within (pos 16 *ℤ pos 196608) result.right × specs.Within (pos 16 *ℤ pos 196608) result.down
+        × specs.Within specs.edge_most result.start
+    }
+{
+    Plane { right: (p.y - q.y) * 16, down: (q.x - p.x) * 16, start: edge(p, q, 8, 8) }
+}
+
+fn least(p: &Point, q: &Point) -> i64
+    ensures { specs.IsLeast result }
+{
+    if is_top_left(p, q) { 0 } else { 1 }
+}
+
+/// All that a triangle needs at each pixel.
+#[derive(Clone, Copy)]
+struct Setup {
+    e0: Plane,
+    e1: Plane,
+    e2: Plane,
+    least0: i64,
+    least1: i64,
+    least2: i64,
+    z0: i64,
+    z1: i64,
+    z2: i64,
+    /// Depth times area.
+    depth: Plane,
+    area: i64,
+    ghost leasts: { specs.IsLeast least0 × specs.IsLeast least1 × specs.IsLeast least2 },
+    ghost corners: { (pos 0 ≤ℤ z0) × (pos 0 ≤ℤ z1) × (pos 0 ≤ℤ z2) },
+    ghost solid: { (pos 0 <ℤ area) × (area ≤ℤ specs.edge_most) },
+    ghost is_sum: {
+        (depth.right ≡ specs.weighed e0.right e1.right e2.right z0 z1 z2)
+        × (depth.down ≡ specs.weighed e0.down e1.down e2.down z0 z1 z2)
+        × (depth.start ≡ specs.weighed e0.start e1.start e2.start z0 z1 z2)
+    },
+}
+
+fn weighed(a: i64, b: i64, c: i64, t: &Triangle) -> i64
+    requires { specs.Within specs.edge_most a × specs.Within specs.edge_most b × specs.Within specs.edge_most c }
+    ensures exact { result ≡ specs.weighed a b c t.now.p0.z t.now.p1.z t.now.p2.z }
+    ensures start { specs.Within specs.start_most result }
+    ensures step {
+        let small = specs.Within (pos 16 *ℤ pos 196608) in
+        small a → small b → small c → specs.Within specs.step_most result
+    }
+{
+    weigh(a, t.p0.z) + weigh(b, t.p1.z) + weigh(c, t.p2.z)
+}
+
+fn setup(t: &Triangle) -> Setup {
+    let (e0, e1, e2) = (edge_plane(&t.p1, &t.p2), edge_plane(&t.p2, &t.p0), edge_plane(&t.p0, &t.p1));
+    Setup {
+        e0,
+        e1,
+        e2,
+        least0: least(&t.p1, &t.p2),
+        least1: least(&t.p2, &t.p0),
+        least2: least(&t.p0, &t.p1),
+        z0: t.p0.z,
+        z1: t.p1.z,
+        z2: t.p2.z,
+        depth: Plane {
+            right: weighed(e0.right, e1.right, e2.right, t),
+            down: weighed(e0.down, e1.down, e2.down, t),
+            start: weighed(e0.start, e1.start, e2.start, t),
+        },
+        area: t.area,
+    }
+}
+
+/// Tests and draws the pixels of one row from (x, y) on. Returns whether it drew any.
+fn row_some(depths: &mut [Depth], colours: &mut [[u8; 4]], s: &Setup, colour: [u8; 4], x: usize, y: usize) -> bool
+    requires same { length colours.old ≡ length depths.old }
+    requires inside { (x + length depths.old ≤ 4096) × (y < 4096) }
+{
+    let (mut e0, mut e1, mut e2, mut sum) = (s.e0.at(x, y), s.e1.at(x, y), s.e2.at(x, y), s.depth.at(x, y));
+    let mut drew = false;
+    for i in 0..depths.len() {
+        if e0 >= s.least0 && e1 >= s.least1 && e2 >= s.least2 {
+            let stored = depths[i].z;
+            // sum / area < stored, with no division.
+            if sum < stored as i64 * s.area {
+                prove! { pos 0 ≤ℤ sum };
+                depths[i] = divided(sum, s.area, stored);
+                colours[i] = colour;
+                drew = true;
+            }
+        }
+        prove! {
+            specs.IsNext e0 s.now.e0.right s.now.e0.down s.now.e0.start (x + i) y
+            × specs.IsNext e1 s.now.e1.right s.now.e1.down s.now.e1.start (x + i) y
+            × specs.IsNext e2 s.now.e2.right s.now.e2.down s.now.e2.start (x + i) y
+            × specs.IsNext sum s.now.depth.right s.now.depth.down s.now.depth.start (x + i) y
+         };
+        e0 += s.e0.right;
+        e1 += s.e1.right;
+        e2 += s.e2.right;
+        sum += s.depth.right;
+    }
+    drew
+}
+
+/// The same for a row that lies inside the triangle, so only the depth is tested.
+fn row_all(depths: &mut [Depth], colours: &mut [[u8; 4]], s: &Setup, colour: [u8; 4], x: usize, y: usize) -> bool
+    requires same { length colours.old ≡ length depths.old }
+    requires inside { (x + length depths.old ≤ 4096) × (y < 4096) }
+    requires in_front {
+        let d = s.now.depth in
+        (i : ℕ) → i < length depths.old → pos 0 ≤ℤ specs.plane d.right d.down d.start (pos (x + i)) (pos y)
+    }
+{
+    let mut sum = s.depth.at(x, y);
+    let mut drew = false;
+    for i in 0..depths.len() {
+        let stored = depths[i].z;
+        if sum < stored as i64 * s.area {
+            prove! { pos 0 ≤ℤ sum };
+            depths[i] = divided(sum, s.area, stored);
+            colours[i] = colour;
+            drew = true;
+        }
+        prove! { specs.IsNext sum s.now.depth.right s.now.depth.down s.now.depth.start (x + i) y };
+        sum += s.depth.right;
+    }
+    drew
+}
+
+/// `floor(sum / area)`, which is less than the depth that is stored.
+#[inline]
+fn divided(sum: i64, area: i64, stored: u32) -> Depth
+    requires { (pos 0 ≤ℤ sum) × (pos 0 <ℤ area) × (sum <ℤ pos stored *ℤ area) }
+    requires { stored ≤ 4096 * 4096 }
+    ensures { pos result.z ≡ specs.floor_div sum (specs.magnitude area) }
+{
+    let z = sum as u64 / area as u64;
+    prove! { z < stored };
+    Depth { z: z as u32 }
+}
+
+/// Draws the pixels from (x0, y0) up to, but not including, (x1, y1). Returns whether it drew any.
+/// If `all`, they lie inside the triangle, and only the depth is tested.
+fn paint(target: &mut Target, s: &Setup, colour: [u8; 4], x0: usize, x1: usize, y0: usize, y1: usize, all: bool) -> bool
+    requires { (x0 ≤ x1) × (x1 ≤ target.old.width) × (y0 ≤ y1) × (y1 ≤ target.old.height) }
+    requires in_front {
+        let d = s.now.depth in
+        all ≡ true → (x y : ℕ) → x0 ≤ x → x < x1 → y0 ≤ y → y < y1
+        → pos 0 ≤ℤ specs.plane d.right d.down d.start (pos x) (pos y)
+    }
+    ensures { specs.SameSize target.old.width target.old.height target.new.width target.new.height }
+{
+    let mut drew = false;
+    for y in y0..y1 {
+        let from = y * target.width + x0;
+        let to = from + (x1 - x0);
+        prove! { to ≤ target.old.height * target.old.width };
+        let depths = &mut target.depth[from..to];
+        let colours = &mut target.colour[from..to];
+        let row = if all { row_all(depths, colours, s, colour, x0, y) } else { row_some(depths, colours, s, colour, x0, y) };
+        drew = drew || row;
+    }
+    drew
+}
+
+/// How a square of pixels lies to the triangle.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cover {
+    Outside,
+    Partly,
+    Inside,
+}
+
+/// Looks at the `size` x `size` pixels from (x, y): each edge's highest and lowest value there are at two of its corners.
+fn cover(s: &Setup, x: usize, y: usize, size: i64) -> Cover
+    requires { (x ≤ 4096) × (y ≤ 4096) × (pos 1 ≤ℤ size) × (size ≤ℤ pos 64) }
+{
+    let (e0, e1, e2) = (s.e0.at(x, y) - s.least0, s.e1.at(x, y) - s.least1, s.e2.at(x, y) - s.least2);
+    if e0 + s.e0.rise(size) < 0 || e1 + s.e1.rise(size) < 0 || e2 + s.e2.rise(size) < 0 {
+        Cover::Outside
+    } else if e0 + s.e0.fall(size) >= 0 && e1 + s.e1.fall(size) >= 0 && e2 + s.e2.fall(size) >= 0 {
+        Cover::Inside
+    } else {
+        Cover::Partly
+    }
+}
+
+/// The farthest depth in a tile, given one that nothing there is behind.
+fn farthest(target: &Target, tx: usize, ty: usize, before: Depth) -> Depth
+    requires { (tx * 8 < target.now.width) × (ty * 8 < target.now.height) }
+{
+    let (x0, y0) = (tx * 8, ty * 8);
+    let (x1, y1) = (min(x0 + 8, target.width), min(y0 + 8, target.height));
+    let mut most = Depth { z: 0 };
+    for y in y0..y1 {
+        let from = y * target.width + x0;
+        let n = x1 - x0;
+        prove! { from + n ≤ target.now.height * target.now.width };
+        let row = &target.depth[from..from + n];
+        for i in 0..n {
+            if row[i].z > most.z {
+                most = row[i];
+            }
+        }
+        if most.z >= before.z {
+            return before;
+        }
+    }
+    most
+}
+
+fn min(a: usize, b: usize) -> usize
+    ensures { (result ≤ a) × (result ≤ b) × ((result ≡ a) ⊎ (result ≡ b)) }
+{
+    if a < b { a } else { b }
+}
+
+fn max(a: usize, b: usize) -> usize
+    ensures { (a ≤ result) × (b ≤ result) × ((result ≡ a) ⊎ (result ≡ b)) }
+{
+    if a < b { b } else { a }
+}
+
+/// The pixels that a triangle can touch, both ends included.
+#[derive(Clone, Copy)]
+struct Area {
+    x0: usize,
+    x1: usize,
+    y0: usize,
+    y1: usize,
+    ghost ordered: { (x0 ≤ x1) × (y0 ≤ y1) },
+}
+
+/// One side of the box: from the least to the most of three grid values, cut to the picture.
+fn range(a: i64, b: i64, c: i64, side: usize) -> Option<(usize, usize)>
+    requires { specs.IsSide side × specs.OnGrid a × specs.OnGrid b × specs.OnGrid c }
+    ensures { (it : _) → result ≡ Some it → (it.0 ≤ it.1) × (it.1 < side) }
+{
+    let low = if a < b { if a < c { a } else { c } } else { if b < c { b } else { c } };
+    let high = if a > b { if a > c { a } else { c } } else { if b > c { b } else { c } };
+    let last = side as i64 - 1;
+    let (from, to) = (low >> 4, high >> 4);
+    let from = if from < 0 { 0 } else { from };
+    let to = if to > last { last } else { to };
+    if from > to {
+        return None;
+    }
+    Some((from as usize, to as usize))
+}
+
+/// Draws the part of one 8 x 8 tile that is in the box, unless all that the tile holds is nearer.
+fn tile(target: &mut Target, s: &Setup, colour: [u8; 4], area: &Area, tx: usize, ty: usize, known: Cover)
+    requires inside { (area.now.x1 < target.old.width) × (area.now.y1 < target.old.height) }
+    requires touches { (tx * 8 ≤ area.now.x1) × (ty * 8 ≤ area.now.y1) × (area.now.x0 < tx * 8 + 8) × (area.now.y0 < ty * 8 + 8) }
+    ensures { specs.SameSize target.old.width target.old.height target.new.width target.new.height }
+{
+    let (x, y) = (tx * 8, ty * 8);
+    let cover = if known == Cover::Inside { known } else {
+        target.count_block();
+        cover(s, x, y, 8)
+    };
+    if cover == Cover::Outside {
+        return;
+    }
+    let place = ty * tiles(target.width) + tx;
+    prove! { place < specs.tiles target.old.height * specs.tiles target.old.width };
+    let far = target.far[place];
+    // No pixel of the triangle is nearer in this tile than its lowest corner.
+    let nearest = s.depth.at(x, y) + s.depth.fall(8);
+    if far.z as i64 * s.area <= nearest {
+        target.count_skipped();
+        return;
+    }
+    let (x0, x1) = (max(x, area.x0), min(x + 7, area.x1) + 1);
+    let (y0, y1) = (max(y, area.y0), min(y + 7, area.y1) + 1);
+    target.count_pixels((x1 - x0) * (y1 - y0));
+    // A tile inside the triangle never has a negative depth. Asking costs less than proving it.
+    let all = cover == Cover::Inside && nearest >= 0;
+    prove! { all ≡ true → pos 0 ≤ℤ nearest };
+    if paint(target, s, colour, x0, x1, y0, y1, all) {
+        target.far[place] = farthest(target, tx, ty, far);
+    }
+}
+
+/// Draws the part of one 64 x 64 block that is in the box, tile by tile.
+fn block(target: &mut Target, s: &Setup, colour: [u8; 4], area: &Area, bx: usize, by: usize)
+    requires inside { (area.now.x1 < target.old.width) × (area.now.y1 < target.old.height) }
+    requires touches { (bx * 64 ≤ area.now.x1) × (by * 64 ≤ area.now.y1) }
+    ensures { specs.SameSize target.old.width target.old.height target.new.width target.new.height }
+{
+    target.count_block();
+    let known = cover(s, bx * 64, by * 64, 64);
+    if known == Cover::Outside {
+        return;
+    }
+    for ty in max(by * 8, area.y0 / 8)..min(by * 8 + 7, area.y1 / 8) + 1 {
+        for tx in max(bx * 8, area.x0 / 8)..min(bx * 8 + 7, area.x1 / 8) + 1 {
+            tile(target, s, colour, area, tx, ty, known);
+        }
+    }
+}
+
+fn fill(target: &mut Target, t: &Triangle, colour: [u8; 4])
+    ensures { specs.SameSize target.old.width target.old.height target.new.width target.new.height }
+{
+    let Some((x0, x1)) = range(t.p0.x, t.p1.x, t.p2.x, target.width) else { return };
+    let Some((y0, y1)) = range(t.p0.y, t.p1.y, t.p2.y, target.height) else { return };
+    let s = setup(t);
+    if x1 - x0 < 8 && y1 - y0 < 8 {
+        target.count_pixels((x1 - x0 + 1) * (y1 - y0 + 1));
+        // The tiles' farthest depths stay: a pixel only gets nearer, so they are still not exceeded.
+        paint(target, &s, colour, x0, x1 + 1, y0, y1 + 1, false);
+        return;
+    }
+    let area = Area { x0, x1, y0, y1 };
+    for by in y0 / 64..y1 / 64 + 1 {
+        for bx in x0 / 64..x1 / 64 + 1 {
+            block(target, &s, colour, &area, bx, by);
+        }
+    }
+}
+
+/// Draws a triangle. The picture is the one that `PIPELINE.md` defines, as `triangle_simple` draws it.
+pub fn triangle(target: &mut Target, v: [Vertex; 3], colour: [u8; 4], faces: Faces)
+    ensures size { specs.SameSize target.old.width target.old.height target.new.width target.new.height }
+{
+    let polygon = clip(&v);
+    if polygon.count < 3 {
+        return;
+    }
+    let first = to_screen(&polygon.points[0], target.width, target.height);
+    let mut p = to_screen(&polygon.points[1], target.width, target.height);
+    for i in 2..polygon.count {
+        let q = to_screen(&polygon.points[i], target.width, target.height);
+        if let Some(t) = face(&first, &p, &q, faces) {
+            fill(target, &t, colour);
+        }
+        p = q;
+    }
+}

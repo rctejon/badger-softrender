@@ -1,0 +1,50 @@
+//! Step 4: one triangle on the screen, turned so that its inside is the positive side of each edge.
+
+use crate::products::across;
+use crate::screen::Point;
+
+/// Which sides of a triangle are drawn. The front is counter-clockwise as seen, with y up.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Faces {
+    Both,
+    Front,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Triangle {
+    pub(crate) p0: Point,
+    pub(crate) p1: Point,
+    pub(crate) p2: Point,
+    /// Twice the area, in grid steps.
+    pub(crate) area: i64,
+    ghost solid: { (pos 0 <ℤ area) × (area ≤ℤ specs.edge_most) },
+}
+
+/// Which side of the edge from `p` to `q` a grid point is on: above 0 is inside, 0 is on the edge.
+pub(crate) fn edge(p: &Point, q: &Point, x: i64, y: i64) -> i64
+    requires { specs.OnGrid x × specs.OnGrid y }
+    ensures exact { result ≡ specs.edge p.now.x p.now.y q.now.x q.now.y x y }
+    ensures small { specs.Within specs.edge_most result }
+{
+    across(q.x - p.x, y - p.y) - across(q.y - p.y, x - p.x)
+}
+
+/// A pixel centre on a top or left edge belongs to the triangle, so two that share an edge draw it once.
+pub(crate) fn is_top_left(p: &Point, q: &Point) -> bool {
+    q.y < p.y || (q.y == p.y && q.x > p.x)
+}
+
+/// `None` for a triangle with no area, or a back face that isn't drawn.
+pub(crate) fn face(p0: &Point, p1: &Point, p2: &Point, faces: Faces) -> Option<Triangle> {
+    let area = edge(p0, p1, p2.x, p2.y);
+    if area > 0 {
+        match faces {
+            Faces::Front => None,
+            Faces::Both => Some(Triangle { p0: *p0, p1: *p1, p2: *p2, area }),
+        }
+    } else if area < 0 {
+        Some(Triangle { p0: *p0, p1: *p2, p2: *p1, area: -area })
+    } else {
+        None
+    }
+}

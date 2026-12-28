@@ -1,10 +1,14 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.badger_softrender.crate.given use clip-cut-given
-from Rattle.badger_softrender.specs use Within, far_away
-from RattleGenerated.Prelude use pos, ◌<ℤ◌
-from Prim.Native.Nat use ◌≤◌, ◌<◌
+from Rattle.badger_softrender.crate.given use
+    clip-cut-given, simple-fill-given, simple-triangle_simple-given, tiles-block-given, tiles-fill-given,
+    tiles-paint-given, tiles-row_all-given, tiles-row_some-given, tiles-triangle-given
+from Rattle.badger_softrender.specs use SameSize, Within, far_away, plane
+from RattleGenerated.Prelude use pos, ℤ, ℕ, ◌<ℤ◌
+from Rattle.badger_softrender.types use tiles-Plane
+from Prim.Native.Nat use ◌+◌, ◌*◌, ◌≤◌, ◌<◌
+from native.List use length
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 
@@ -14,4 +18,56 @@ clip-cut = record {
   -- Before the first inside point, the one before is outside.
   walk = λ now. (now.len ≤ now.j) × (now.end ≤ now.len) × Within far_away now.before_d
     × ((0 < now.len) ⊎ (now.before_d <ℤ pos 0));
+}
+
+-- Both buffers keep their size.
+abbrev pub simple-fill {𝓁} : simple-fill-given {𝓁, _}
+simple-fill = record {
+  loop-y = λ now. (length now.target.old.colour ≡ now.args.target.old.height * now.args.target.old.width)
+    × (length now.target.old.depth ≡ now.args.target.old.height * now.args.target.old.width);
+  loop-x = λ now. (length now.target.old.colour ≡ now.args.target.old.height * now.args.target.old.width)
+    × (length now.target.old.depth ≡ now.args.target.old.height * now.args.target.old.width);
+}
+
+abbrev pub simple-triangle_simple {𝓁} : simple-triangle_simple-given {𝓁, _}
+simple-triangle_simple = record {
+  loop-i = λ now. SameSize now.args.target.old.width now.args.target.old.height now.target.old.width now.target.old.height;
+}
+
+abbrev pub tiles-triangle {𝓁} : tiles-triangle-given {𝓁, _}
+tiles-triangle = record {
+  loop-i = λ now. SameSize now.args.target.old.width now.args.target.old.height now.target.old.width now.target.old.height;
+}
+
+-- The value is the plane's at this pixel.
+abbrev IsAt : tiles-Plane → ℤ → (x y : ℕ) → Type 0
+IsAt p value x y = value ≡ plane p.right p.down p.start (pos x) (pos y)
+
+abbrev pub tiles-row_some {𝓁} : tiles-row_some-given {𝓁, _}
+tiles-row_some = record {
+  loop-i = λ now. IsAt now.s.now.e0 now.e0 (now.x + now.i) now.y × IsAt now.s.now.e1 now.e1 (now.x + now.i) now.y
+    × IsAt now.s.now.e2 now.e2 (now.x + now.i) now.y × IsAt now.s.now.depth now.sum (now.x + now.i) now.y;
+}
+
+abbrev pub tiles-row_all {𝓁} : tiles-row_all-given {𝓁, _}
+tiles-row_all = record {
+  loop-i = λ now. IsAt now.s.now.depth now.sum (now.x + now.i) now.y;
+}
+
+abbrev pub tiles-paint {𝓁} : tiles-paint-given {𝓁, _}
+tiles-paint = record {
+  loop-y = λ now. (length now.target.old.colour ≡ now.args.target.old.height * now.args.target.old.width)
+    × (length now.target.old.depth ≡ now.args.target.old.height * now.args.target.old.width);
+}
+
+abbrev pub tiles-fill {𝓁} : tiles-fill-given {𝓁, _}
+tiles-fill = record {
+  loop-by = λ now. SameSize now.args.target.old.width now.args.target.old.height now.target.old.width now.target.old.height;
+  loop-bx = λ now. SameSize now.args.target.old.width now.args.target.old.height now.target.old.width now.target.old.height;
+}
+
+abbrev pub tiles-block {𝓁} : tiles-block-given {𝓁, _}
+tiles-block = record {
+  loop-ty = λ now. SameSize now.args.target.old.width now.args.target.old.height now.target.old.width now.target.old.height;
+  loop-tx = λ now. SameSize now.args.target.old.width now.args.target.old.height now.target.old.width now.target.old.height;
 }

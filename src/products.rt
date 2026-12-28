@@ -1,0 +1,24 @@
+//! The two products of the fill, each with the bound that keeps later sums inside 64 bits.
+
+/// The product of two distances on the screen's grid.
+#[inline]
+pub(crate) fn across(a: i64, b: i64) -> i64
+    requires { specs.Within (pos 196608) a × specs.Within (pos 196608) b }
+    ensures exact { result ≡ a *ℤ b }
+    ensures small { specs.Within (pos 196608 *ℤ pos 196608) result }
+{
+    prove! { specs.Within (pos 196608 *ℤ pos 196608) (a *ℤ b) };
+    a * b
+}
+
+/// An edge's value times a corner's depth.
+#[inline]
+pub(crate) fn weigh(e: i64, z: i64) -> i64
+    requires { specs.Within specs.edge_most e × specs.IsDepth z }
+    ensures exact { result ≡ e *ℤ z }
+    ensures small { specs.Within specs.weigh_most result }
+    ensures sign { pos 0 ≤ℤ e → pos 0 ≤ℤ result }
+{
+    prove! { specs.Within specs.weigh_most (e *ℤ z) };
+    e * z
+}

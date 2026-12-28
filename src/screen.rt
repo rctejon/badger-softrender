@@ -9,7 +9,7 @@ pub(crate) struct Point {
     pub(crate) y: i64,
     pub(crate) z: i64,
     ghost near_screen: { specs.OnGrid x × specs.OnGrid y },
-    ghost deep: { (pos 0 ≤ℤ z) × (z ≤ℤ pos 16777 *ℤ pos 1000 +ℤ pos 215) },
+    ghost deep: { specs.IsDepth z },
 }
 
 fn limit(value: i64, low: i64, high: i64) -> i64

@@ -7,8 +7,15 @@
 #![total]
 
 mod clip;
+mod face;
+mod products;
 mod screen;
+mod simple;
 mod target;
+mod tiles;
 
 pub use clip::{NEAR, Vertex};
-pub use target::Target;
+pub use face::Faces;
+pub use simple::triangle_simple;
+pub use target::{Counts, FARTHEST, Target};
+pub use tiles::triangle;
